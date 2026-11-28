@@ -3,9 +3,55 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Loader2, Search, X } from 'lucide-react';
 import { api } from '../api';
-import { RaporBelgeleri, RaporBelgesi } from '../types/api';
+import { RaporBelgeleri, RaporBelgesi, RaporBelgesiOzeti } from '../types/api';
 import { tarihSaat } from '../tarih';
 import { BelgeGorselleri } from '../components/BelgeGorselleri';
+
+const RaporBelgesiSatiri: React.FC<{ r: RaporBelgesiOzeti; onSec: (id: number) => void }> = ({ r, onSec }) => (
+  <button type="button" onClick={() => onSec(r.id)}
+    className="w-full text-left px-4 sm:px-5 py-2.5 hover:bg-paper-100 cursor-pointer space-y-0.5">
+    <span className="block font-medium text-stone-800">{r.baslik}</span>
+    <span className="block text-stone-500">
+      {r.tur_adi} · {tarihSaat(r.yayin_tarihi)} · Rapor #{r.rapor_id}{r.haric && ' (dağıtımdan çıkarıldı)'}
+      {r.is_kollari.length > 0 && ` · ${r.is_kollari.join(', ')}`}
+      {r.gorsel_sayisi > 0 && ` · ${r.gorsel_sayisi} tablo/görsel`}{r.belge_var && ' · PDF saklı'}
+    </span>
+    {/* Parça sunucuda HTML kaçışlı üretilir, sadece <mark> içerir (kayit_belgesi._parca). */}
+    {r.parca && <span className="block arsiv-arama-parcasi" dangerouslySetInnerHTML={{ __html: r.parca }} />}
+  </button>
+);
+
+// Arşiv aramasının sonuçlarının üstünde: aynı kelimeyle rapora giren belgelerden ilk birkaçı (aşağı kaydırmadan).
+// Eşleşme yoksa hiçbir şey göstermez; "Tümü" alttaki karta götürür.
+const ILK_KAC = 5;
+export const RaporBelgesiEslesmeleri: React.FC<{ aranan: string; onTumu: () => void }> = ({ aranan, onTumu }) => {
+  const [veri, setVeri] = useState<RaporBelgeleri | null>(null);
+  const [secili, setSecili] = useState<number | null>(null);
+  useEffect(() => {
+    if (!aranan.trim()) { setVeri(null); return; }
+    let iptal = false;
+    api.get<RaporBelgeleri>(`/arsiv/rapor-belgeleri?${new URLSearchParams({ q: aranan, sayfa: '1' })}`)
+      .then((v) => { if (!iptal) setVeri(v); }).catch(() => { if (!iptal) setVeri(null); });
+    return () => { iptal = true; };
+  }, [aranan]);
+  if (!veri || veri.toplam === 0) return null;
+  return (
+    <div className="border-b border-paper-200 bg-sky-50/40">
+      <div className="px-4 sm:px-5 pt-2.5 pb-1 flex items-center justify-between gap-2">
+        <span className="font-semibold text-stone-700">
+          Rapora giren diğer belgeler · {veri.toplam.toLocaleString('tr-TR')} sonuç
+        </span>
+        {veri.toplam > ILK_KAC && (
+          <button type="button" onClick={onTumu} className="text-petrol underline cursor-pointer shrink-0">Tümü ↓</button>
+        )}
+      </div>
+      <div className="divide-y divide-paper-200">
+        {veri.satirlar.slice(0, ILK_KAC).map((r) => <RaporBelgesiSatiri key={r.id} r={r} onSec={setSecili} />)}
+      </div>
+      {secili !== null && <RaporBelgesiPenceresi kayitId={secili} onKapat={() => setSecili(null)} />}
+    </div>
+  );
+};
 
 export const RaporBelgeleriKarti: React.FC<{ aranan: string }> = ({ aranan }) => {
   const [ara, setAra] = useState(aranan);
@@ -27,7 +73,7 @@ export const RaporBelgeleriKarti: React.FC<{ aranan: string }> = ({ aranan }) =>
   const sayfaSayisi = veri ? Math.max(1, Math.ceil(veri.toplam / veri.boyut)) : 1;
 
   return (
-    <div className="bg-white rounded-xl border border-paper-300 overflow-hidden text-xs">
+    <div id="rapor-belgeleri" className="bg-white rounded-xl border border-paper-300 overflow-hidden text-xs scroll-mt-4">
       <div className="px-4 sm:px-5 py-3 border-b border-paper-200 space-y-2">
         <div>
           <p className="font-semibold text-stone-900 text-sm">Rapora giren diğer belgeler</p>
@@ -50,19 +96,7 @@ export const RaporBelgeleriKarti: React.FC<{ aranan: string }> = ({ aranan }) =>
       {veri && (
         <div className="divide-y divide-paper-200">
           {veri.satirlar.length === 0 && <p className="px-5 py-4 text-stone-500">{sorgu ? 'Sonuç yok.' : 'Henüz rapora giren belge yok.'}</p>}
-          {veri.satirlar.map((r) => (
-            <button key={r.id} type="button" onClick={() => setSecili(r.id)}
-              className="w-full text-left px-4 sm:px-5 py-2.5 hover:bg-paper-100 cursor-pointer space-y-0.5">
-              <span className="block font-medium text-stone-800">{r.baslik}</span>
-              <span className="block text-stone-500">
-                {r.tur_adi} · {tarihSaat(r.yayin_tarihi)} · Rapor #{r.rapor_id}{r.haric && ' (dağıtımdan çıkarıldı)'}
-                {r.is_kollari.length > 0 && ` · ${r.is_kollari.join(', ')}`}
-                {r.gorsel_sayisi > 0 && ` · ${r.gorsel_sayisi} tablo/görsel`}{r.belge_var && ' · PDF saklı'}
-              </span>
-              {/* Parça sunucuda HTML kaçışlı üretilir, sadece <mark> içerir (kayit_belgesi._parca). */}
-              {r.parca && <span className="block arsiv-arama-parcasi" dangerouslySetInnerHTML={{ __html: r.parca }} />}
-            </button>
-          ))}
+          {veri.satirlar.map((r) => <RaporBelgesiSatiri key={r.id} r={r} onSec={setSecili} />)}
         </div>
       )}
       {veri && veri.toplam > veri.boyut && (

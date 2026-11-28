@@ -6,7 +6,7 @@ import { ArsivAramaSonucu, ArsivDurumu, ArsivGunlugu, ArsivKonulari, ArsivListes
 import { MesajKutusu } from '../bicim';
 import { tarihSaat } from '../tarih';
 import { MevzuatPenceresi } from './ArsivMevzuat';
-import { RaporBelgeleriKarti } from './ArsivRaporBelgeleri';
+import { RaporBelgeleriKarti, RaporBelgesiEslesmeleri } from './ArsivRaporBelgeleri';
 
 // Metin durumlarının ekrandaki adı ve rengi.
 const METIN_DURUMU: Record<ArsivMetinDurumu, { ad: string; renk: string }> = {
@@ -352,6 +352,10 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
         )}
       </form>
       {hata && <p className="px-5 py-3 text-rose-700">{hata}</p>}
+      {sayfa === 1 && (
+        <RaporBelgesiEslesmeleri aranan={aranan}
+          onTumu={() => document.getElementById('rapor-belgeleri')?.scrollIntoView({ behavior: 'smooth' })} />
+      )}
       {kip === 'metin' && (
         <div className="divide-y divide-paper-200">
           {yukleniyor && <p className="px-5 py-4 text-stone-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Aranıyor…</p>}
