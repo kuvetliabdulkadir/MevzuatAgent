@@ -192,6 +192,11 @@ def test_rapora_girenler_arsivde_arsiv_kaydi_gibi(engine):
     assert '<p class="madde"><b>MADDE 1-</b>' in g and "BELGEDEKİ TABLO VE GÖRSELLER" in g
     resim = c.get(g.split('src="')[1].split('"')[0])
     assert resim.status_code == 200 and resim.headers["content-type"] == "image/png"
+    # Resme tıklayınca ya da "Saklanan PDF" yeni sekmede açılınca (tarayıcının kendi isteği) de açılır.
+    gezinme = {"sec-fetch-mode": "navigate"}
+    assert c.get(g.split('src="')[1].split('"')[0], headers=gezinme).status_code == 200
+    assert c.get(f"/panel/api/kayit-belgesi/{kayit_id}", headers=gezinme).status_code == 200
+    assert c.get("/panel/api/arsiv/liste", headers=gezinme).status_code == 401  # API'nin kendisi açılmaz
     p = c.get(f"/panel/api/arsiv/mevzuat/{a}/pdf")
     assert p.status_code == 200 and p.content == veri and "frame-ancestors 'self'" in p.headers["content-security-policy"]
     # Kırık satırlar paragraf olur; asıl yönetmeliğin penceresinde RG değişikliği listelenir.

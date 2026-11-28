@@ -105,7 +105,8 @@ TARAYICIDA_ACILANLAR = ("/api/dokuman", "/api/dokuman/indir")
 # Arşiv dosyaları da tarayıcıda açılır: "Orijinal" sekmesindeki çerçeve (iframe), "İndir" bağlantıları ve yeni sekmede
 # açılan resim tarayıcının kendi isteğidir (sec-fetch-mode: navigate). Sadece okuma, oturum çerezi gerekir ve çerez
 # same_site=strict olduğundan başka siteden gelen açılışta gönderilmez.
-TARAYICIDA_ACILAN_ARSIV = re.compile(r"/panel/api/arsiv/(dosya/[^/]+|mevzuat/[^/]+/pdf|goruntu)")
+# Rapora giren belgenin tablo/görsel görüntüsü ve saklanan PDF kopyası da öyle (rapor penceresinde "Saklanan PDF", resme tıklama).
+TARAYICIDA_ACILAN_ARSIV = re.compile(r"/panel/api/(arsiv/(dosya/[^/]+|mevzuat/[^/]+/pdf|goruntu)|kayit-gorseli/\d+|kayit-belgesi/\d+)")
 # Dış sistemlerin API anahtarını gönderdiği başlık.
 API_BASLIGI = "X-API-Anahtari"  # eski biçim, hâlâ kabul edilir ama dokümanda sadece "Authorization: Bearer" var
 # Aynı anahtarın son kullanım zamanı en fazla dakikada bir yazılır.
