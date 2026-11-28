@@ -20,7 +20,7 @@ from datetime import datetime
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from mevzuat import turkce_ek
+from mevzuat import rapor_arsivi, turkce_ek
 from mevzuat.db import ArsivArama, ArsivDosyasi, ArsivKonu, ArsivMevzuat, ArsivSurumu
 from mevzuat.filtre import Konu, tr_kucuk
 from mevzuat.surum import bolumler
@@ -176,7 +176,8 @@ def _sonuc(m: ArsivMevzuat, maddeler: list[dict], baslikta: bool) -> dict:
             "parcalar": [{"bolum": p["bolum"], "parca": p["parca"]} for p in maddeler[:MEVZUAT_BASINA_PARCA]]}
 
 
-def ara(session: Session, sorgu: str, tur: str = "", konu: str = "", sayfa: int = 1, boyut: int = SONUC_BOYUTU) -> dict:
+def ara(session: Session, sorgu: str, tur: str = "", konu: str = "", sayfa: int = 1, boyut: int = SONUC_BOYUTU,
+        rapor_belgeleri: bool = False) -> dict:
     """Arşivde arama. Sonuç mevzuat mevzuat (başlıkta geçenler önce, sonra çok geçenler), her birinde terimlerin geçtiği
     maddelerden vurgulu parçalar. `konu` verilirse sadece o konuyla ilgili mevzuat."""
     terimler = sorguyu_coz(sorgu)
@@ -186,11 +187,18 @@ def ara(session: Session, sorgu: str, tur: str = "", konu: str = "", sayfa: int 
     adaylar, eksik = _aday_satirlar(session, terimler, tur, konu)
     bulunan = _maddelerde_bul(adaylar, terimler)
     baslikta = _baslikta_bul(session, terimler, tur, konu)
-    sirali = sorted(set(bulunan) | baslikta,
-                    key=lambda a: (a not in baslikta, -sum(p["gecis"] for p in bulunan.get(a, [])), a))
+    # Rapora giren Resmî Gazete belgeleri ve duyurular aynı kuralla aranır, arşiv sonuçlarıyla birlikte sıralanır.
+    ek = rapor_arsivi.arama_sonuclari(session, terimler, tur, konu) if rapor_belgeleri else {}
+    baslikta |= {a for a, r in ek.items() if r["baslikta"]}
+
+    def gecis(a: str) -> int:
+        return ek[a]["gecis"] if a in ek else sum(p["gecis"] for p in bulunan.get(a, []))
+
+    sirali = sorted(set(bulunan) | baslikta | set(ek), key=lambda a: (a not in baslikta, -gecis(a), a))
     secili = sirali[(sayfa - 1) * boyut: sayfa * boyut]
     kunyeler = {m.anahtar: m for m in session.scalars(select(ArsivMevzuat).where(ArsivMevzuat.anahtar.in_(secili)))}
-    sonuclar = [_sonuc(kunyeler[a], bulunan.get(a, []), a in baslikta) for a in secili if a in kunyeler]
+    sonuclar = [ek[a] if a in ek else _sonuc(kunyeler[a], bulunan.get(a, []), a in baslikta)
+                for a in secili if a in ek or a in kunyeler]
     return {"sorgu": sorgu, "terimler": terimler, "toplam": len(sirali), "sayfa": sayfa, "boyut": boyut,
             "sonuclar": sonuclar, "eksik": eksik}
 

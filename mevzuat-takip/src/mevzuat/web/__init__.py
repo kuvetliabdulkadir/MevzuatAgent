@@ -1186,8 +1186,11 @@ def uygulama_olustur(
     def arsiv_durumu(request: Request):
         with Oturum() as db:
             giris_gerekli(request, db)
+            from mevzuat import rapor_arsivi
             return {**arsiv.arsiv_durumu(db),
-                    "zamanlayici_calisiyor": zamanlama.zamanlayici_durumu(db)["zamanlayici_calisiyor"]}
+                    "zamanlayici_calisiyor": zamanlama.zamanlayici_durumu(db)["zamanlayici_calisiyor"],
+                    # Tür süzgecinde arşiv türlerine ek: rapora giren duyurular ve diğer Resmî Gazete belgeleri.
+                    "ek_turler": [{"kod": k, "ad": a} for k, a in rapor_arsivi.EK_TURLER.items()]}
 
     # Arşiv işini başlatır. Panel sadece istek yazar, işi zamanlayıcı başlatır.
     @api.post("/arsiv/baslat")
@@ -1228,7 +1231,7 @@ def uygulama_olustur(
         with Oturum() as db:
             giris_gerekli(request, db)
             try:
-                return arsiv.liste(db, ara[:200], tur, durum, sayfa, konu=konu[:200], surum=surum)
+                return arsiv.liste(db, ara[:200], tur, durum, sayfa, konu=konu[:200], surum=surum, rapor_belgeleri=True)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from None
 
@@ -1238,7 +1241,7 @@ def uygulama_olustur(
         from mevzuat import arama
         with Oturum() as db:
             giris_gerekli(request, db)
-            return arama.ara(db, q[:300], tur, konu[:200], sayfa)
+            return arama.ara(db, q[:300], tur, konu[:200], sayfa, rapor_belgeleri=True)
 
     # Konu filtresinin arşivdeki durumu: konu başına ilgili mevzuat sayısı, son hesaplama (Faz 3).
     # Sürüm süzgecinin seçenekleri veriden gelir (hangi sürüm numaraları var, son 7/30/90 günde kaç değişiklik).
@@ -1353,28 +1356,20 @@ def uygulama_olustur(
     # Bir sürümün PDF'i: `tur=site` sitenin PDF'i (asıl ya da sitenin ürettiği), `tur=metin` metnin okunduğu PDF.
     @api.get("/arsiv/mevzuat/{anahtar}/pdf")
     def arsiv_pdf(request: Request, anahtar: str, surum: int | None = None, tur: str = "site", indir: bool = False):
+        from mevzuat import rapor_arsivi
+        if anahtar.startswith(rapor_arsivi.ONEK):  # rapora giren belgenin saklanan kopyası
+            with Oturum() as db:
+                giris_gerekli(request, db)
+                b = rapor_arsivi.pdf(db, anahtar)
+                if b is None:
+                    raise HTTPException(404, "Belgenin kopyası saklanmamış.")
+                return _belge_pdf_cevabi(b.veri, f"{anahtar}.pdf", indir)
         with Oturum() as db:
             giris_gerekli(request, db)
             bulunan = arsiv.surum_pdf(db, anahtar, surum, "metin" if tur == "metin" else "site")
         if bulunan is None:
             raise HTTPException(404, "Bu sürümün PDF'i arşivde yok.")
         return arsiv_dosya_cevabi(bulunan[0], bulunan[1], "pdf", indir)
-
-    # Rapora giren ama arşiv türü olmayan belgeler (RG kurul kararı, ilan, duyuru…): arama ve ayrıntı.
-    @api.get("/arsiv/rapor-belgeleri")
-    def rapor_belgeleri(request: Request, q: str = "", sayfa: int = 1, alan: str = "metin", konu: str = ""):
-        with Oturum() as db:
-            giris_gerekli(request, db)
-            return kayit_belgesi.liste(db, q[:200], sayfa, "ad" if alan == "ad" else "metin", konu[:200])
-
-    @api.get("/arsiv/rapor-belgeleri/{kayit_id}")
-    def rapor_belgesi(request: Request, kayit_id: int):
-        with Oturum() as db:
-            giris_gerekli(request, db)
-            sonuc = kayit_belgesi.detay(db, kayit_id, f"{PANEL_ON_EK}/kayit-gorseli")
-            if sonuc is None:
-                raise HTTPException(404, "Rapora giren böyle bir belge yok.")
-            return sonuc
 
     # Rapora giren belgenin tablo/görsel görüntüsü ve saklanan PDF kopyası (rapor penceresi ve arşiv).
     @api.get("/kayit-gorseli/{gorsel_id}")
@@ -1393,13 +1388,16 @@ def uygulama_olustur(
             b = kayit_belgesi.belge(db, kayit_id)
             if b is None:
                 raise HTTPException(404, "Belgenin kopyası saklanmamış.")
-            kip = "attachment" if indir else "inline"
-            return Response(b.veri, media_type="application/pdf", headers={
-                "Content-Disposition": f'{kip}; filename="belge-{kayit_id}.pdf"',
-                # Satır içi PDF panelde çerçevede açılabilir; başka site çerçeveye alamaz (arsiv_dosya_cevabi gibi).
-                "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
-                                           "frame-ancestors 'self'",
-                "Cache-Control": "private, max-age=3600"})
+            return _belge_pdf_cevabi(b.veri, f"belge-{kayit_id}.pdf", indir)
+
+    def _belge_pdf_cevabi(veri: bytes, ad: str, indir: bool) -> Response:
+        kip = "attachment" if indir else "inline"
+        return Response(veri, media_type="application/pdf", headers={
+            "Content-Disposition": f'{kip}; filename="{ad}"',
+            # Satır içi PDF panelde çerçevede açılabilir; başka site çerçeveye alamaz (arsiv_dosya_cevabi gibi).
+            "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+                                       "frame-ancestors 'self'",
+            "Cache-Control": "private, max-age=3600"})
 
     # Bir arşiv işinin ayrıntılı günlüğü: özet ve kayıtlar (`sadece=hata|uyari`).
     @api.get("/arsiv/gunluk/{istek_id}")

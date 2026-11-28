@@ -142,45 +142,68 @@ def _post(c, yol, veri=None):
     return c.post(yol, json=veri or {}, headers={"X-CSRF-Token": c.get("/panel/api/oturum").json()["csrf"]})
 
 
-def test_arsivde_rapora_giren_belgeler(engine):
+def test_rapora_girenler_arsivde_arsiv_kaydi_gibi(engine):
+    from mevzuat.db import ArsivMevzuat
     veri = (FIXTURES / "rg_20261001-3-3_govde_gorsel.pdf").read_bytes()
     with Session(engine) as s:
-        k = _kayit(s)
+        k = _kayit(s, sayi=33444)
         kayit_belgesi.sakla(s, k, veri, {0: "temiz"})
-        _kayit(s, dis_id="x2", url="https://ornek.gov.tr/x2", baslik="Başka Duyuru", icerik="altın ve gümüş", eslesmeler={"Kuyum": ["altın (içerikte)"]},
-               icerik_durumu="TAMAM", yayin_tarihi=date(2026, 11, 27))
+        _kayit(s, dis_id="x2", url="https://ornek.gov.tr/x2", baslik="Başka Duyuru", tur="Duyuru", sayi=None,
+               icerik="altın ve gümüş", eslesmeler={"Kuyum": ["altın (içerikte)"]}, icerik_durumu="TAMAM",
+               yayin_tarihi=date(2026, 11, 27))
         _kayit(s, dis_id="x3", url="https://ornek.gov.tr/x3", baslik="Raporlanmamış", rapor_id=None)
+        # Değişiklik yönetmeliği: arşivdeki asıl yönetmeliğe bağlanır.
+        y = _kayit(s, dis_id="x4", url="https://ornek.gov.tr/x4", tur="YÖNETMELİKLER", sayi=33399,
+                   baslik="Tehlikeli Maddelerin Demiryolu ile Taşınması Hakkında Yönetmelikte Değişiklik Yapılmasına Dair Yönetmelik",
+                   icerik="MADDE 1-\n16/7/2015\ntarihli Yönetmeliğin 3 üncü\nmaddesi değiştirilmiştir.",
+                   icerik_durumu="TAMAM", yayin_tarihi=date(2026, 10, 13))
+        s.add(ArsivMevzuat(anahtar="7.5.20934", tur="TumYonetmelik", url="u", bicim="html",
+                           ad="TEHLİKELİ MADDELERİN DEMİRYOLU İLE TAŞINMASI HAKKINDA YÖNETMELİK",
+                           ilk_gorulme=datetime(2026, 11, 1), son_gorulme=datetime(2026, 11, 1), durum="TAMAM"))
         s.commit()
-        kayit_id = k.id
+        kayit_id, yon_id = k.id, y.id
     c = TestClient(uygulama_olustur(engine, None, None, "t" * 40, ek_ekle=False, arayuz=None))
-    assert c.get("/panel/api/arsiv/rapor-belgeleri").status_code == 401
     _post(c, "/panel/api/giris", {"eposta": "onay@firma.com", "parola": PAROLA})
-    hepsi = c.get("/panel/api/arsiv/rapor-belgeleri").json()
-    assert hepsi["toplam"] == 2 and [r["baslik"] for r in hepsi["satirlar"]][1] == "Başka Duyuru"
-    assert hepsi["satirlar"][0]["gorsel_sayisi"] == 2 and hepsi["satirlar"][0]["belge_var"]
-    # Türkçe büyük/küçük harf (KIYMETLİ ↔ kıymetli), bütün kelimeler, metinde bulunca vurgulu parça.
-    r = c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "kıymetli motorin"}).json()
-    assert r["toplam"] == 1 and "<mark>KIYMETLİ</mark>" in r["satirlar"][0]["parca"]
-    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "15074"}).json()["toplam"] == 1
-    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "raporlanmamış"}).json()["toplam"] == 0
-    # "Adında ara": sadece başlık ve kaynakça; metindeki kelime bulunmaz, başlıktaki bulunur.
-    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "gümüş", "alan": "ad"}).json()["toplam"] == 0
-    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "gümüş"}).json()["toplam"] == 1
-    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "duyuru", "alan": "ad"}).json()["toplam"] == 1
-    # Konu süzgeci: kaydın eşleştiği konu adı.
-    konulu = c.get("/panel/api/arsiv/rapor-belgeleri", params={"konu": "Araç"}).json()
-    assert [r["id"] for r in konulu["satirlar"]] == [kayit_id]
-    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"konu": "Yok"}).json()["toplam"] == 0
-    d = c.get(f"/panel/api/arsiv/rapor-belgeleri/{kayit_id}").json()
-    assert d["rapor_id"] == 38 and d["belge_var"] and len(d["gorseller"]) == 2 and d["metin"].startswith("MADDE 1")
-    g = c.get(d["gorseller"][0]["url"])
-    assert g.status_code == 200 and g.headers["content-type"] == "image/png"
-    p = c.get(f"/panel/api/kayit-belgesi/{kayit_id}")
+    a = f"rapor.{kayit_id}"
+    # Liste: arşivle aynı listede, türü kendi türünden (kurul kararı → diğer RG, duyuru, yönetmelik).
+    liste = c.get("/panel/api/arsiv/liste").json()
+    assert liste["toplam"] == 4
+    turler = {r["anahtar"]: r["tur"] for r in liste["satirlar"]}
+    assert turler[a] == "RgDiger" and turler[f"rapor.{yon_id}"] == "TumYonetmelik" and "rapor.3" not in turler
+    yonetmelikler = c.get("/panel/api/arsiv/liste", params={"tur": "TumYonetmelik"}).json()["satirlar"]
+    assert [r["anahtar"] for r in yonetmelikler] == [f"rapor.{yon_id}", "7.5.20934"]
+    yon = next(r for r in liste["satirlar"] if r["anahtar"] == f"rapor.{yon_id}")
+    assert yon["degistirdigi"] == {"anahtar": "7.5.20934", "ad": "TEHLİKELİ MADDELERİN DEMİRYOLU İLE TAŞINMASI HAKKINDA YÖNETMELİK"}
+    # "Adında ara" başlıkta; "Metninde ara" arşivin kuralıyla metinde (Türkçe harf, ek kuralı, vurgu).
+    assert [r["anahtar"] for r in c.get("/panel/api/arsiv/liste", params={"ara": "15074"}).json()["satirlar"]] == [a]
+    assert c.get("/panel/api/arsiv/liste", params={"ara": "gümüş"}).json()["toplam"] == 0
+    r = c.get("/panel/api/arsiv/ara", params={"q": "kıymetli motorin"}).json()
+    assert [x["anahtar"] for x in r["sonuclar"]] == [a] and "<mark>KIYMETLİ</mark>" in r["sonuclar"][0]["parcalar"][0]["parca"]
+    assert c.get("/panel/api/arsiv/ara", params={"q": "gümüş"}).json()["toplam"] == 1
+    assert c.get("/panel/api/arsiv/ara", params={"q": "raporlanmamış"}).json()["toplam"] == 0
+    assert c.get("/panel/api/arsiv/liste", params={"konu": "Kuyum"}).json()["toplam"] == 1
+    # Durum ya da sürüm süzgeci arşive özgüyse rapor belgesi çıkmaz.
+    assert c.get("/panel/api/arsiv/liste", params={"durum": "HATA"}).json()["toplam"] == 0
+    # Pencere: arşiv biçiminde künye, tek sürüm, görünüm (madde biçimi + belgedeki tablo/görseller), PDF kopyası.
+    d = c.get(f"/panel/api/arsiv/mevzuat/{a}").json()
+    assert d["rapor_id"] == 38 and d["surumler"][0]["site_pdf"] and d["surumler"][0]["okuma"] == "ocr"
+    assert d["konular"][0]["konu"] == "Araç" and d["konular"][0]["kanit"][0]["kelime"] == "motorin"
+    g = c.get(f"/panel/api/arsiv/mevzuat/{a}/gorunum").json()["gorunum"]
+    assert '<p class="madde"><b>MADDE 1-</b>' in g and "BELGEDEKİ TABLO VE GÖRSELLER" in g
+    resim = c.get(g.split('src="')[1].split('"')[0])
+    assert resim.status_code == 200 and resim.headers["content-type"] == "image/png"
+    p = c.get(f"/panel/api/arsiv/mevzuat/{a}/pdf")
     assert p.status_code == 200 and p.content == veri and "frame-ancestors 'self'" in p.headers["content-security-policy"]
+    # Kırık satırlar paragraf olur; asıl yönetmeliğin penceresinde RG değişikliği listelenir.
+    gy = c.get(f"/panel/api/arsiv/mevzuat/rapor.{yon_id}/gorunum").json()["gorunum"]
+    assert "16/7/2015 tarihli Yönetmeliğin 3 üncü maddesi değiştirilmiştir." in gy
+    asil = c.get("/panel/api/arsiv/mevzuat/7.5.20934").json()
+    assert [x["anahtar"] for x in asil["rg_degisiklikleri"]] == [f"rapor.{yon_id}"]
+    assert c.get("/panel/api/arsiv/mevzuat/rapor.999").status_code == 404
+    assert c.get("/panel/api/arsiv/durum").json()["ek_turler"][0]["kod"] == "Duyuru"
     # Rapor penceresi de görselleri ve belge kopyasını verir.
     kalem = next(x for x in c.get("/panel/api/raporlar/38").json()["kalemler"] if x["id"] == kayit_id)
     assert len(kalem["gorseller"]) == 2 and kalem["belge_var"]
-    assert c.get("/panel/api/arsiv/rapor-belgeleri/999").status_code == 404
 
 
 def test_pipeline_ilgili_kaydin_belgesini_saklar(engine, monkeypatch):

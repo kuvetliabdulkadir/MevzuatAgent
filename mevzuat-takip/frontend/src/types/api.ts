@@ -98,37 +98,6 @@ export interface BelgeGorseli {
   yukseklik: number | null;
 }
 
-// Arşivde "rapora giren diğer belgeler" (RG kurul kararı, ilan, duyuru…).
-export interface RaporBelgesiOzeti {
-  id: number;
-  baslik: string;
-  tur_adi: string;
-  kaynak: string;
-  yayin_tarihi: string;
-  rapor_id: number;
-  haric: boolean;
-  is_kollari: string[];
-  parca: string | null; // sunucuda HTML kaçışlı, sadece <mark> içerir
-  gorsel_sayisi: number;
-  belge_var: boolean;
-  ocr: boolean;
-}
-
-export interface RaporBelgeleri {
-  toplam: number;
-  boyut: number;
-  satirlar: RaporBelgesiOzeti[];
-}
-
-export interface RaporBelgesi extends RaporBelgesiOzeti {
-  kaynakca: string;
-  eslesmeler: Record<string, string[]>;
-  url: string | null;
-  metin: string;
-  okunamadi: boolean;
-  gorseller: BelgeGorseli[];
-}
-
 // Onaylanmış raporun tek bir dağıtım maili.
 export interface Gonderim {
   id: number;
@@ -533,6 +502,17 @@ export interface ArsivDurumu {
   surum_toplam: number;
   baslangic: string | null;
   zamanlayici_calisiyor: boolean;
+  // Tür süzgecinde arşiv türlerine ek (rapora giren duyurular, diğer Resmî Gazete belgeleri).
+  ek_turler?: { kod: string; ad: string }[];
+}
+
+// Rapora giren Resmî Gazete belgesinin değiştirdiği arşiv mevzuatı ya da arşiv mevzuatını değiştiren RG belgesi.
+export interface ArsivBaglanti {
+  anahtar: string;
+  ad: string;
+  rg_tarihi?: string;
+  rg_sayisi?: number | null;
+  rapor_id?: number;
 }
 
 export interface ArsivKunye {
@@ -556,6 +536,10 @@ export interface ArsivKunye {
   kalite: 'temiz' | 'kusurlu' | null;
   // Konu filtresine göre ilgili olduğu konular (listede).
   konular?: string[];
+  // Rapora giren belge (anahtar "rapor.N"): girdiği rapor, kaynakçası ve (değişiklik metniyse) değiştirdiği mevzuat.
+  rapor_id?: number;
+  kaynakca?: string;
+  degistirdigi?: ArsivBaglanti | null;
 }
 
 export interface ArsivListesi {
@@ -620,6 +604,7 @@ export interface ArsivKanit {
 export interface ArsivDetayi extends Omit<ArsivKunye, 'konular'> {
   surumler: ArsivSurumu[];
   konular: { konu: string; kanit: ArsivKanit[] }[];
+  rg_degisiklikleri?: ArsivBaglanti[];
 }
 
 export interface ArsivAramaSonucu {
@@ -635,6 +620,7 @@ export interface ArsivAramaSonucu {
     tur: string;
     rg_tarihi: string | null;
     baslikta: boolean;
+    rapor_id?: number;
     madde_sayisi: number;
     gecis: number;
     // parca sunucuda kaçışlanmış HTML, sadece <mark> içerir.

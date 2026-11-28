@@ -55,6 +55,8 @@ export const MevzuatPenceresi: React.FC<{
   const [sekme, setSekme] = useState<'metin' | 'orijinal' | 'degisiklik' | 'ekler'>(ilkSekme ?? 'metin');
   const [buyuk, setBuyuk] = useState<string | null>(null);
   const [hata, setHata] = useState('');
+  // Bağlı belge (değiştirdiği mevzuat ya da onu değiştiren RG belgesi) üstte ikinci pencerede açılır.
+  const [bagli, setBagli] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<ArsivDetayi>(`/arsiv/mevzuat/${encodeURIComponent(anahtar)}`)
@@ -73,10 +75,13 @@ export const MevzuatPenceresi: React.FC<{
       .catch((e) => setHata(e.message));
   }, [anahtar, ilkSurum, ilkSekme]);
   useEffect(() => {
-    const tus = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (buyuk) setBuyuk(null); else onKapat(); } };
+    const tus = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || bagli) return; // üstteki pencere kendisi kapanır
+      if (buyuk) setBuyuk(null); else onKapat();
+    };
     window.addEventListener('keydown', tus);
     return () => window.removeEventListener('keydown', tus);
-  }, [onKapat, buyuk]);
+  }, [onKapat, buyuk, bagli]);
   const surum = detay?.surumler.find((s) => s.surum_no === surumNo) ?? null;
   const ekSayisi = surum?.ekler.length ?? 0;
 
@@ -92,8 +97,35 @@ export const MevzuatPenceresi: React.FC<{
                 {detay.tur_adi} · RG {tarihSaat(detay.rg_tarihi)}{detay.rg_sayisi ? ` / ${detay.rg_sayisi}` : ''} · {detay.anahtar}
                 {detay.mulga && ' · mülga'}
                 {' · '}<a href={detay.url} target="_blank" rel="noopener noreferrer" className="text-petrol underline inline-flex items-center gap-0.5">
-                  sitede aç <ExternalLink className="w-3 h-3" /></a>
+                  {detay.rapor_id != null ? 'kaynağa git' : 'sitede aç'} <ExternalLink className="w-3 h-3" /></a>
+                {detay.rapor_id != null && (
+                  <>{' · '}<a href={`/?rapor=${detay.rapor_id}`} className="text-amber-800 underline">Rapor #{detay.rapor_id}</a></>
+                )}
               </p>
+            )}
+            {detay?.kaynakca && <p className="text-stone-500">Kaynakça: {detay.kaynakca}</p>}
+            {detay?.degistirdigi && (
+              <p className="text-stone-600">
+                Değiştirdiği:{' '}
+                <button type="button" onClick={() => setBagli(detay.degistirdigi!.anahtar)} className="text-petrol underline cursor-pointer text-left">
+                  {detay.degistirdigi.ad}
+                </button>
+              </p>
+            )}
+            {detay && (detay.rg_degisiklikleri ?? []).length > 0 && (
+              <div className="mt-1 text-stone-600">
+                <span>Resmî Gazete'de yayımlanan değişiklikleri:</span>
+                <ul className="mt-0.5 space-y-0.5">
+                  {detay.rg_degisiklikleri!.map((d) => (
+                    <li key={d.anahtar}>
+                      <button type="button" onClick={() => setBagli(d.anahtar)} className="text-petrol underline cursor-pointer text-left">
+                        RG {tarihSaat(d.rg_tarihi ?? null)}{d.rg_sayisi ? ` / ${d.rg_sayisi}` : ''}: {d.ad}
+                      </button>
+                      {d.rapor_id != null && <span className="text-amber-800"> · Rapor #{d.rapor_id}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {detay && detay.konular.length > 0 && <IlgiliKonular konular={detay.konular} />}
             {detay?.kalkti && (
@@ -134,6 +166,7 @@ export const MevzuatPenceresi: React.FC<{
         )}
       </div>
       {buyuk && <Buyutec src={buyuk} onKapat={() => setBuyuk(null)} />}
+      {bagli && <div onClick={(e) => e.stopPropagation()}><MevzuatPenceresi anahtar={bagli} onKapat={() => setBagli(null)} /></div>}
     </div>
   );
 };

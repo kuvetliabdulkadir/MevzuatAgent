@@ -45,7 +45,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from mevzuat import arsiv_cekim, arsiv_fark, html_okuma
+from mevzuat import arsiv_cekim, arsiv_fark, html_okuma, rapor_arsivi
 from mevzuat.arsiv_cekim import Gunluk
 from mevzuat.db import ArsivDosyasi, ArsivIstegi, ArsivKonu, ArsivMevzuat, ArsivSurumu, IzlenenMevzuat, Kullanici
 from mevzuat.filtre import tr_kucuk
@@ -732,8 +732,9 @@ def _degisiklikler_sorgusu():
 
 
 def liste(session: Session, ara: str = "", tur: str = "", durum: str = "", sayfa: int = 1, boyut: int = 50,
-          konu: str = "", surum: str = "", simdi: datetime | None = None) -> dict:
-    """`konu` verilirse sadece o konuyla ilgili olanlar; "*" ise herhangi bir konuyla ilgili olanlar (Faz 3).
+          konu: str = "", surum: str = "", simdi: datetime | None = None, rapor_belgeleri: bool = False) -> dict:
+    """`rapor_belgeleri`: rapora giren RG belgeleri ve duyurular da listede (panel; dış API'de yok).
+    `konu` verilirse sadece o konuyla ilgili olanlar; "*" ise herhangi bir konuyla ilgili olanlar (Faz 3).
     `surum`: "vN" şu anki hali N. sürüm olanlar (v1: hiç değişmemiş), "sonG" son G günde değişenler.
     Değişenler son değişikliğe göre yeniden eskiye sıralanır."""
     m_kod = _SURUM_KODU.match(surum) if surum else None
@@ -774,15 +775,19 @@ def liste(session: Session, ara: str = "", tur: str = "", durum: str = "", sayfa
     sira = (ArsivMevzuat.rg_tarihi.desc().nulls_last(), ArsivMevzuat.anahtar)
     if surum and surum != "v1":
         sira = (d.c.son.desc(), *sira)
-    satirlar = list(session.scalars(q.order_by(*sira).offset((sayfa - 1) * boyut).limit(boyut)))
+    # Rapora giren Resmî Gazete belgeleri ve duyurular (rapor_arsivi) aynı listede, en başta (en yeniler onlar).
+    ek = rapor_arsivi.liste_satirlari(session, ara, tur, konu, durum, surum) if rapor_belgeleri else []
+    bas = (sayfa - 1) * boyut
+    ek_dilim = ek[bas:bas + boyut]
+    satirlar = list(session.scalars(q.order_by(*sira).offset(max(0, bas - len(ek))).limit(boyut - len(ek_dilim))))
     degisiklik = {a: (n, son) for a, n, son in session.execute(
         select(d.c.anahtar, d.c.sayi, d.c.son).where(d.c.anahtar.in_([m.anahtar for m in satirlar])))}
     konulari = {}
     for a, k in session.execute(select(ArsivKonu.anahtar, ArsivKonu.konu).where(
             ArsivKonu.anahtar.in_([m.anahtar for m in satirlar]), ArsivKonu.ilgili.is_(True))):
         konulari.setdefault(a, []).append(k)
-    return {"toplam": toplam, "sayfa": sayfa, "boyut": boyut,
-            "satirlar": [{**_kunye_json(m), "konular": sorted(konulari.get(m.anahtar, [])),
+    return {"toplam": toplam + len(ek), "sayfa": sayfa, "boyut": boyut,
+            "satirlar": ek_dilim + [{**_kunye_json(m), "konular": sorted(konulari.get(m.anahtar, [])),
                           "degisiklik_sayisi": degisiklik.get(m.anahtar, (0, None))[0],
                           "son_degisiklik": _zaman(degisiklik.get(m.anahtar, (0, None))[1])} for m in satirlar]}
 
@@ -893,6 +898,8 @@ def _surum_json(session: Session, s: ArsivSurumu, onceki: ArsivSurumu | None) ->
 
 # Bir mevzuatın künyesi ve sürümleri (metinsiz).
 def detay(session: Session, anahtar: str) -> dict | None:
+    if anahtar.startswith(rapor_arsivi.ONEK):
+        return rapor_arsivi.detay(session, anahtar)
     m = session.get(ArsivMevzuat, anahtar)
     if m is None:
         return None
@@ -901,7 +908,9 @@ def detay(session: Session, anahtar: str) -> dict | None:
     json_ler = [_surum_json(session, s, surumler[i - 1] if i else None) for i, s in enumerate(surumler)]
     konular = [{"konu": k.konu, "kanit": k.kanit} for k in session.scalars(
         select(ArsivKonu).where(ArsivKonu.anahtar == anahtar, ArsivKonu.ilgili.is_(True)).order_by(ArsivKonu.puan.desc()))]
-    return {**_kunye_json(m), "surumler": list(reversed(json_ler)), "konular": konular}
+    # Bu mevzuatı değiştiren, rapora girmiş Resmî Gazete belgeleri (site değişikliği metne işleyince v2 de olur).
+    return {**_kunye_json(m), "surumler": list(reversed(json_ler)), "konular": konular,
+            "rg_degisiklikleri": rapor_arsivi.degisiklikleri(session, anahtar)}
 
 
 def _surum(session: Session, anahtar: str, surum_no: int | None) -> ArsivSurumu | None:
@@ -912,6 +921,8 @@ def _surum(session: Session, anahtar: str, surum_no: int | None) -> ArsivSurumu 
 
 # Bir sürümün metni, sürüm verilmezse en sonuncusu.
 def metin(session: Session, anahtar: str, surum_no: int | None = None) -> dict | None:
+    if anahtar.startswith(rapor_arsivi.ONEK):
+        return rapor_arsivi.metin_json(session, anahtar)
     s = _surum(session, anahtar, surum_no)
     if s is None:
         return None
@@ -931,6 +942,8 @@ def gorunum_adresleri(gorunum: str, taban: str) -> str:
 
 # Bir sürümün panelde gösterilecek hali. Eski okuyucunun sürümlerinde görünüm yoksa düz metinden kurulur.
 def gorunum(session: Session, anahtar: str, surum_no: int | None, taban: str) -> dict | None:
+    if anahtar.startswith(rapor_arsivi.ONEK):
+        return rapor_arsivi.gorunum(session, anahtar, taban.removesuffix("/arsiv") + "/kayit-gorseli")
     s = _surum(session, anahtar, surum_no)
     if s is None:
         return None
