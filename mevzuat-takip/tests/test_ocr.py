@@ -66,6 +66,19 @@ def test_icerikte_bir_kez_gecmesi_yetmez():
     assert kayit.ilgili and kayit.is_kollari == ["Ortak"]  # başlıktaki konu düşmez
 
 
+def test_epdk_kurul_karari_arac_konusuna_girmez():
+    # 15074 sayılı karar (petrol depolama tarifesi): benzin/motorin tutarlarıyla dolu ama oto kiralamayı ilgilendirmiyor.
+    konular = konulari_yukle(ROOT / "config" / "konular.toml")
+    kayit = _otv_karari("MADDE 1- (1) Akaryakıt depolama hizmeti tavan tarifeleri aşağıda belirlenmiştir. "
+                        "Kurşunsuz benzin 95 oktan 14,8277 Motorin 12,3600 Kurşunsuz benzin 98 oktan 15,8277 "
+                        "Motorin (diğer) 11,3600 akaryakıt depolama lisansı sahipleri bu tarifeleri uygular.")
+    kayit.baslik = "Enerji Piyasası Düzenleme Kurulunun 26/11/2026 Tarihli ve 15074 Sayılı Kararı"
+    kayit.eslesmeler, kayit.is_kollari = {}, []
+    icerikle_puanla(kayit, konular)
+    assert "Araç kiralama ve taşıtlar" not in kayit.eslesmeler
+    assert "Oto kiralama" not in kayit.is_kollari
+
+
 def test_ocr_yoksa_ocr_gerekli_kalir():
     icerik = belge_icerigi((FIXTURES / "rg_20261001-3-3_govde_gorsel.pdf").read_bytes(), "application/pdf")
     assert icerik.ocr_gerekli and not icerik.ocr_ile

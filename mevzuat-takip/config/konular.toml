@@ -84,6 +84,9 @@ kelimeler = [
     # "taşıt" ve "kiralanması" tek başına çıkarıldı (2026-11-24): deniz taşıtı, konut kiralanması geliyordu.
     "araç kiralan", "araçların kiralan", "taşıt kiralan", "araç muayene", "plaka", "sürücü belgesi", "akaryakıt", "benzin", "motorin",
 ]
+# EPDK kurul kararları (depolama/iletim tarifeleri, lisanslar) metinde benzin/motorin geçtiği için geliyordu
+# (2026-11-28, 15074 sayılı karar). Akaryakıt ÖTV'si ve fiyatı ile ilgili düzenlemeler gelmeye devam eder.
+dislanan = ["enerji piyasası düzenleme kurulu"]
 
 [[konu]]
 ad = "Çalışma hayatı ve SGK"
