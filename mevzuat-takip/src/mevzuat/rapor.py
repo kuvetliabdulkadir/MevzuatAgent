@@ -23,7 +23,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from mevzuat import alicilar, kayit_belgesi, surum
-from mevzuat.metin_duzen import OKUNAMAYAN, okunamayanlari_ayikla
+from mevzuat.metin_duzen import OKUNAMAYAN, okunamayanlari_ayikla, paragraflari_birlestir
 from mevzuat.db import Gonderim, Kayit, KonuTanimi, Rapor
 from mevzuat.filtre import TUM_DUYURULAR, tr_kucuk
 from mevzuat.mail import Ek, Mail, MailGonderici
@@ -506,6 +506,7 @@ def _kalem(no: int, kayit: Kayit, session: Session | None = None) -> RaporKalemi
     # OCR'da harf yığınına dönen tablo/görsel satırları ayıklanır (özet, öne çıkan cümle ve metin taslağı için).
     metin = okunamayanlari_ayikla(metin, ocr=kayit.icerik_durumu == "OCR_ILE_OKUNDU")
     metin = re.sub(r"\n{3,}", "\n\n", metin) or None
+    gosterim = paragraflari_birlestir(metin) if metin else None
     # Özet cümlesi ve (özetle aynı olmayan, başlığı tekrarlamayan) en fazla 2 öne çıkan cümle.
     ozet = ozet_cumlesi(metin, kayit.baslik) if metin else None
     one_cikan = [
@@ -521,8 +522,9 @@ def _kalem(no: int, kayit: Kayit, session: Session | None = None) -> RaporKalemi
         yururluk=yururluk(metin, kayit.yayin_tarihi) if metin else None,
         one_cikanlar=one_cikan,
         kaynakca=kisa_kaynakca(kayit),
-        metin=metin[:OZET_UZUNLUGU] if metin else None,
-        kisaltildi=bool(metin and len(metin) > OZET_UZUNLUGU),
+        # Gösterilen metin paragraflara birleştirilir (cümle ortasından kırık satırlar); yukarıdakiler ham satırlarla.
+        metin=gosterim[:OZET_UZUNLUGU] if gosterim else None,
+        kisaltildi=bool(gosterim and len(gosterim) > OZET_UZUNLUGU),
         ocr=kayit.icerik_durumu == "OCR_ILE_OKUNDU",
         # Özet zaten MADDE 1'in ilk cümlesi (çoğu zaman Amaç); aynı cümle iki kez yazılmaz.
         hakkinda=[(ad, c) for ad, c in hakkinda_satirlari(metin) if not (ozet and c.startswith(ozet[:60]))] if metin else [],

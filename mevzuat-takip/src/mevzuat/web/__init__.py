@@ -1362,10 +1362,10 @@ def uygulama_olustur(
 
     # Rapora giren ama arşiv türü olmayan belgeler (RG kurul kararı, ilan, duyuru…): arama ve ayrıntı.
     @api.get("/arsiv/rapor-belgeleri")
-    def rapor_belgeleri(request: Request, q: str = "", sayfa: int = 1):
+    def rapor_belgeleri(request: Request, q: str = "", sayfa: int = 1, alan: str = "metin", konu: str = ""):
         with Oturum() as db:
             giris_gerekli(request, db)
-            return kayit_belgesi.liste(db, q[:200], sayfa)
+            return kayit_belgesi.liste(db, q[:200], sayfa, "ad" if alan == "ad" else "metin", konu[:200])
 
     @api.get("/arsiv/rapor-belgeleri/{kayit_id}")
     def rapor_belgesi(request: Request, kayit_id: int):

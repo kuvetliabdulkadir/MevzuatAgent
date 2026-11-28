@@ -1,120 +1,36 @@
 // Arşivde "Rapora giren diğer belgeler": arşiv türü olmayan (mevzuat.gov.tr'de bulunmayan) ama rapora giren belgeler,
-// örneğin Resmî Gazete'deki kurul kararları, ilanlar ve kurum duyuruları. Tam metin, tablo/görseller, saklanan PDF.
+// örneğin Resmî Gazete'deki kurul kararları, ilanlar ve kurum duyuruları. Arşiv listesinde arşiv sonuçlarıyla aynı
+// listede, aynı aramayla çıkar (ArsivPage.Liste); türlerde "Rapora giren diğer belgeler" seçilince sadece bunlar.
 import React, { useEffect, useState } from 'react';
-import { FileText, Loader2, Search, X } from 'lucide-react';
+import { FileText, Loader2, X } from 'lucide-react';
 import { api } from '../api';
-import { RaporBelgeleri, RaporBelgesi, RaporBelgesiOzeti } from '../types/api';
+import { RaporBelgesi, RaporBelgesiOzeti } from '../types/api';
 import { tarihSaat } from '../tarih';
 import { BelgeGorselleri } from '../components/BelgeGorselleri';
 
-const RaporBelgesiSatiri: React.FC<{ r: RaporBelgesiOzeti; onSec: (id: number) => void }> = ({ r, onSec }) => (
+// Arşiv listesindeki türlerden biri gibi seçilir (sunucuda arşiv türü değil, /arsiv/rapor-belgeleri).
+export const RAPOR_TURU = 'RAPOR';
+
+// Arşiv satırlarıyla aynı görünüm; "Rapora girdi" etiketiyle ayrılır.
+export const RaporBelgesiSatiri: React.FC<{ r: RaporBelgesiOzeti; onSec: (id: number) => void }> = ({ r, onSec }) => (
   <button type="button" onClick={() => onSec(r.id)}
-    className="w-full text-left px-4 sm:px-5 py-2.5 hover:bg-paper-100 cursor-pointer space-y-0.5">
-    <span className="block font-medium text-stone-800">{r.baslik}</span>
-    <span className="block text-stone-500">
-      {r.tur_adi} · {tarihSaat(r.yayin_tarihi)} · Rapor #{r.rapor_id}{r.haric && ' (dağıtımdan çıkarıldı)'}
-      {r.is_kollari.length > 0 && ` · ${r.is_kollari.join(', ')}`}
-      {r.gorsel_sayisi > 0 && ` · ${r.gorsel_sayisi} tablo/görsel`}{r.belge_var && ' · PDF saklı'}
+    className="w-full text-left px-4 sm:px-5 py-2.5 hover:bg-paper-100 cursor-pointer flex flex-col sm:flex-row sm:items-start justify-between gap-1">
+    <span className="text-stone-800 min-w-0">
+      <span className="font-medium">{r.baslik}</span>
+      <span className="block text-stone-500">
+        {r.tur_adi} · {tarihSaat(r.yayin_tarihi)}{r.is_kollari.length > 0 && ` · ${r.is_kollari.join(', ')}`}
+        {r.gorsel_sayisi > 0 && ` · ${r.gorsel_sayisi} tablo/görsel`}{r.belge_var && ' · PDF saklı'}
+      </span>
+      {/* Parça sunucuda HTML kaçışlı üretilir, sadece <mark> içerir (kayit_belgesi._parca). */}
+      {r.parca && <span className="block arsiv-arama-parcasi" dangerouslySetInnerHTML={{ __html: r.parca }} />}
     </span>
-    {/* Parça sunucuda HTML kaçışlı üretilir, sadece <mark> içerir (kayit_belgesi._parca). */}
-    {r.parca && <span className="block arsiv-arama-parcasi" dangerouslySetInnerHTML={{ __html: r.parca }} />}
+    <span className="shrink-0 text-amber-800">
+      Rapora girdi · Rapor #{r.rapor_id}{r.haric && ' (dağıtımdan çıkarıldı)'}
+    </span>
   </button>
 );
 
-// Arşiv aramasının sonuçlarının üstünde: aynı kelimeyle rapora giren belgelerden ilk birkaçı (aşağı kaydırmadan).
-// Eşleşme yoksa hiçbir şey göstermez; "Tümü" alttaki karta götürür.
-const ILK_KAC = 5;
-export const RaporBelgesiEslesmeleri: React.FC<{ aranan: string; onTumu: () => void }> = ({ aranan, onTumu }) => {
-  const [veri, setVeri] = useState<RaporBelgeleri | null>(null);
-  const [secili, setSecili] = useState<number | null>(null);
-  useEffect(() => {
-    if (!aranan.trim()) { setVeri(null); return; }
-    let iptal = false;
-    api.get<RaporBelgeleri>(`/arsiv/rapor-belgeleri?${new URLSearchParams({ q: aranan, sayfa: '1' })}`)
-      .then((v) => { if (!iptal) setVeri(v); }).catch(() => { if (!iptal) setVeri(null); });
-    return () => { iptal = true; };
-  }, [aranan]);
-  if (!veri || veri.toplam === 0) return null;
-  return (
-    <div className="border-b border-paper-200 bg-sky-50/40">
-      <div className="px-4 sm:px-5 pt-2.5 pb-1 flex items-center justify-between gap-2">
-        <span className="font-semibold text-stone-700">
-          Rapora giren diğer belgeler · {veri.toplam.toLocaleString('tr-TR')} sonuç
-        </span>
-        {veri.toplam > ILK_KAC && (
-          <button type="button" onClick={onTumu} className="text-petrol underline cursor-pointer shrink-0">Tümü ↓</button>
-        )}
-      </div>
-      <div className="divide-y divide-paper-200">
-        {veri.satirlar.slice(0, ILK_KAC).map((r) => <RaporBelgesiSatiri key={r.id} r={r} onSec={setSecili} />)}
-      </div>
-      {secili !== null && <RaporBelgesiPenceresi kayitId={secili} onKapat={() => setSecili(null)} />}
-    </div>
-  );
-};
-
-export const RaporBelgeleriKarti: React.FC<{ aranan: string }> = ({ aranan }) => {
-  const [ara, setAra] = useState(aranan);
-  const [sorgu, setSorgu] = useState(aranan);
-  const [sayfa, setSayfa] = useState(1);
-  const [veri, setVeri] = useState<RaporBelgeleri | null>(null);
-  const [hata, setHata] = useState('');
-  const [yukleniyor, setYukleniyor] = useState(false);
-  const [secili, setSecili] = useState<number | null>(null);
-
-  // Arşiv listesinde arama yapılınca burada da aynı sorgu aranır.
-  useEffect(() => { setAra(aranan); setSorgu(aranan); setSayfa(1); }, [aranan]);
-  useEffect(() => {
-    setYukleniyor(true);
-    const q = new URLSearchParams({ q: sorgu, sayfa: String(sayfa) });
-    api.get<RaporBelgeleri>(`/arsiv/rapor-belgeleri?${q}`).then((v) => { setVeri(v); setHata(''); })
-      .catch((e) => setHata(e.message)).finally(() => setYukleniyor(false));
-  }, [sorgu, sayfa]);
-  const sayfaSayisi = veri ? Math.max(1, Math.ceil(veri.toplam / veri.boyut)) : 1;
-
-  return (
-    <div id="rapor-belgeleri" className="bg-white rounded-xl border border-paper-300 overflow-hidden text-xs scroll-mt-4">
-      <div className="px-4 sm:px-5 py-3 border-b border-paper-200 space-y-2">
-        <div>
-          <p className="font-semibold text-stone-900 text-sm">Rapora giren diğer belgeler</p>
-          <p className="text-stone-500">
-            Arşivde olmayan ama rapora giren belgeler: Resmî Gazete'deki kurul kararları, ilanlar, kurum duyuruları.
-            Metinleri, tabloları ve alındıkları andaki PDF kopyalarıyla.
-          </p>
-        </div>
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setSayfa(1); setSorgu(ara); }}>
-          <div className="flex-1 flex items-center gap-1.5 border border-paper-300 rounded-lg px-2.5">
-            <Search className="w-3.5 h-3.5 text-stone-400" />
-            <input value={ara} onChange={(e) => setAra(e.target.value)} placeholder="Başlıkta, kaynakçada ya da metinde ara (15074, motorin…)"
-              className="flex-1 py-2 outline-none bg-transparent" />
-          </div>
-          <button type="submit" className="px-3 py-2 rounded-lg bg-petrol text-white font-semibold hover:bg-petrol-dark cursor-pointer">Ara</button>
-        </form>
-      </div>
-      {hata && <p className="px-5 py-3 text-rose-700">{hata}</p>}
-      {yukleniyor && !veri && <p className="px-5 py-4 text-stone-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Yükleniyor…</p>}
-      {veri && (
-        <div className="divide-y divide-paper-200">
-          {veri.satirlar.length === 0 && <p className="px-5 py-4 text-stone-500">{sorgu ? 'Sonuç yok.' : 'Henüz rapora giren belge yok.'}</p>}
-          {veri.satirlar.map((r) => <RaporBelgesiSatiri key={r.id} r={r} onSec={setSecili} />)}
-        </div>
-      )}
-      {veri && veri.toplam > veri.boyut && (
-        <div className="px-4 sm:px-5 py-2.5 border-t border-paper-200 flex items-center justify-between text-stone-600">
-          <span>{veri.toplam.toLocaleString('tr-TR')} belge</span>
-          <span className="flex items-center gap-2">
-            <button type="button" disabled={sayfa <= 1} onClick={() => setSayfa((s) => s - 1)} className="px-2 py-1 rounded border border-paper-300 disabled:opacity-40 cursor-pointer">Önceki</button>
-            {sayfa} / {sayfaSayisi}
-            <button type="button" disabled={sayfa >= sayfaSayisi} onClick={() => setSayfa((s) => s + 1)} className="px-2 py-1 rounded border border-paper-300 disabled:opacity-40 cursor-pointer">Sonraki</button>
-          </span>
-        </div>
-      )}
-      {secili !== null && <RaporBelgesiPenceresi kayitId={secili} onKapat={() => setSecili(null)} />}
-    </div>
-  );
-};
-
-const RaporBelgesiPenceresi: React.FC<{ kayitId: number; onKapat: () => void }> = ({ kayitId, onKapat }) => {
+export const RaporBelgesiPenceresi: React.FC<{ kayitId: number; onKapat: () => void }> = ({ kayitId, onKapat }) => {
   const [b, setB] = useState<RaporBelgesi | null>(null);
   const [hata, setHata] = useState('');
   useEffect(() => {

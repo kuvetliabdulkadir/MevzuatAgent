@@ -147,7 +147,7 @@ def test_arsivde_rapora_giren_belgeler(engine):
     with Session(engine) as s:
         k = _kayit(s)
         kayit_belgesi.sakla(s, k, veri, {0: "temiz"})
-        _kayit(s, dis_id="x2", url="https://ornek.gov.tr/x2", baslik="Başka Duyuru", icerik="altın ve gümüş",
+        _kayit(s, dis_id="x2", url="https://ornek.gov.tr/x2", baslik="Başka Duyuru", icerik="altın ve gümüş", eslesmeler={"Kuyum": ["altın (içerikte)"]},
                icerik_durumu="TAMAM", yayin_tarihi=date(2026, 11, 27))
         _kayit(s, dis_id="x3", url="https://ornek.gov.tr/x3", baslik="Raporlanmamış", rapor_id=None)
         s.commit()
@@ -163,6 +163,14 @@ def test_arsivde_rapora_giren_belgeler(engine):
     assert r["toplam"] == 1 and "<mark>KIYMETLİ</mark>" in r["satirlar"][0]["parca"]
     assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "15074"}).json()["toplam"] == 1
     assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "raporlanmamış"}).json()["toplam"] == 0
+    # "Adında ara": sadece başlık ve kaynakça; metindeki kelime bulunmaz, başlıktaki bulunur.
+    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "gümüş", "alan": "ad"}).json()["toplam"] == 0
+    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "gümüş"}).json()["toplam"] == 1
+    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"q": "duyuru", "alan": "ad"}).json()["toplam"] == 1
+    # Konu süzgeci: kaydın eşleştiği konu adı.
+    konulu = c.get("/panel/api/arsiv/rapor-belgeleri", params={"konu": "Araç"}).json()
+    assert [r["id"] for r in konulu["satirlar"]] == [kayit_id]
+    assert c.get("/panel/api/arsiv/rapor-belgeleri", params={"konu": "Yok"}).json()["toplam"] == 0
     d = c.get(f"/panel/api/arsiv/rapor-belgeleri/{kayit_id}").json()
     assert d["rapor_id"] == 38 and d["belge_var"] and len(d["gorseller"]) == 2 and d["metin"].startswith("MADDE 1")
     g = c.get(d["gorseller"][0]["url"])

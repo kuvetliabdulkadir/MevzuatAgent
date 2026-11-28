@@ -6,7 +6,8 @@ import { ArsivAramaSonucu, ArsivDurumu, ArsivGunlugu, ArsivKonulari, ArsivListes
 import { MesajKutusu } from '../bicim';
 import { tarihSaat } from '../tarih';
 import { MevzuatPenceresi } from './ArsivMevzuat';
-import { RaporBelgeleriKarti, RaporBelgesiEslesmeleri } from './ArsivRaporBelgeleri';
+import { RAPOR_TURU, RaporBelgesiPenceresi, RaporBelgesiSatiri } from './ArsivRaporBelgeleri';
+import { RaporBelgeleri } from '../types/api';
 
 // Metin durumlarının ekrandaki adı ve rengi.
 const METIN_DURUMU: Record<ArsivMetinDurumu, { ad: string; renk: string }> = {
@@ -25,7 +26,6 @@ export const ArsivPage: React.FC<{ ayarYonetebilir: boolean }> = ({ ayarYonetebi
   const [secili, setSecili] = useState<{ anahtar: string; sekme?: 'metin' | 'degisiklik' } | null>(null);
   const setSeciliAnahtar = (anahtar: string | null) => setSecili(anahtar ? { anahtar } : null);
   const [gunlukIstek, setGunlukIstek] = useState<number | null>(null);
-  const [raporAranan, setRaporAranan] = useState('');
   const suruyor = !!durum?.istek && AKTIF.includes(durum.istek.durum);
 
   // Durumu sunucudan çeker.
@@ -50,8 +50,7 @@ export const ArsivPage: React.FC<{ ayarYonetebilir: boolean }> = ({ ayarYonetebi
       {hata && <MesajKutusu tur="hata">{hata}</MesajKutusu>}
       {durum && <IsKarti durum={durum} baslatabilir={ayarYonetebilir} suruyor={suruyor} onDegisti={setDurum} onGunluk={setGunlukIstek} />}
       {durum && <SayilarKarti durum={durum} />}
-      {durum && durum.toplam > 0 && <Liste turler={durum.turler} onSec={(anahtar, sekme) => setSecili({ anahtar, sekme })} onAra={setRaporAranan} />}
-      {durum && <RaporBelgeleriKarti aranan={raporAranan} />}
+      {durum && durum.toplam > 0 && <Liste turler={durum.turler} onSec={(anahtar, sekme) => setSecili({ anahtar, sekme })} />}
       {secili && <MevzuatPenceresi anahtar={secili.anahtar} ilkSekme={secili.sekme} onKapat={() => setSecili(null)} />}
       {gunlukIstek !== null && <GunlukPenceresi istekId={gunlukIstek} onSec={setSeciliAnahtar} onKapat={() => setGunlukIstek(null)} />}
     </div>
@@ -258,7 +257,10 @@ interface SurumSecenekleri {
   donemler: { kod: string; gun: number; sayi: number }[];
 }
 
-const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, sekme?: 'metin' | 'degisiklik') => void; onAra: (q: string) => void }> = ({ turler, onSec, onAra }) => {
+// Rapora giren diğer belgeler listenin başında en fazla bu kadar gösterilir; hepsi türlerden seçilerek görülür.
+const RAPOR_ILK_KAC = 5;
+
+const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, sekme?: 'metin' | 'degisiklik') => void }> = ({ turler, onSec }) => {
   const [ara, setAra] = useState('');
   const [aranan, setAranan] = useState('');
   // "ad": başlıkta/anahtarda ara (liste), "metin": tam metinde ara (Faz 2).
@@ -275,10 +277,27 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
   const [konular, setKonular] = useState<ArsivKonulari | null>(null);
   const [hata, setHata] = useState('');
   const [yukleniyor, setYukleniyor] = useState(false);
+  const [raporlar, setRaporlar] = useState<RaporBelgeleri | null>(null);
+  const [seciliRapor, setSeciliRapor] = useState<number | null>(null);
+  // Türlerde "Rapora giren diğer belgeler" seçiliyse liste sadece onlardır (sayfalı). Değilse, arama yapılmışsa ve
+  // sadece arşive ait süzgeçler (durum, sürüm, tür) seçili değilse, aynı aramayla bulunanlar listenin başında çıkar.
+  const raporModu = tur === RAPOR_TURU;
+  const raporlarAranir = raporModu || (!!aranan.trim() && tur === '' && durum === '' && surum === '');
+  const raporSayfasi = raporModu ? sayfa : 1;
+
+  useEffect(() => {
+    if (!raporlarAranir) { setRaporlar(null); return; }
+    let iptal = false;
+    const q = new URLSearchParams({ q: aranan, alan: kip, konu: konu === '*' ? '' : konu, sayfa: String(raporSayfasi) });
+    api.get<RaporBelgeleri>(`/arsiv/rapor-belgeleri?${q}`).then((v) => { if (!iptal) setRaporlar(v); })
+      .catch((e) => { if (!iptal) { setRaporlar(null); if (raporModu) setHata(e.message); } });
+    return () => { iptal = true; };
+  }, [raporlarAranir, raporModu, aranan, kip, konu, raporSayfasi]);
 
   useEffect(() => { api.get<ArsivKonulari>('/arsiv/konular').then(setKonular).catch(() => setKonular(null)); }, []);
   useEffect(() => { api.get<SurumSecenekleri>('/arsiv/surumler').then(setSurumler).catch(() => setSurumler(null)); }, []);
   useEffect(() => {
+    if (raporModu) { setListe(null); setSonuc(null); return; }
     if (kip === 'metin') {
       if (!aranan.trim()) { setSonuc(null); return; }
       setYukleniyor(true);
@@ -289,16 +308,20 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
     }
     const q = new URLSearchParams({ ara: aranan, tur, durum, konu, surum, sayfa: String(sayfa) });
     api.get<ArsivListesi>(`/arsiv/liste?${q}`).then((l) => { setListe(l); setHata(''); }).catch((e) => setHata(e.message));
-  }, [kip, aranan, tur, durum, konu, surum, sayfa]);
-  const toplam = kip === 'metin' ? (sonuc?.toplam ?? 0) : (liste?.toplam ?? 0);
-  const boyut = kip === 'metin' ? (sonuc?.boyut ?? 20) : (liste?.boyut ?? 50);
+  }, [raporModu, kip, aranan, tur, durum, konu, surum, sayfa]);
+  const arsivToplami = kip === 'metin' ? (sonuc?.toplam ?? 0) : (liste?.toplam ?? 0);
+  const toplam = raporModu ? (raporlar?.toplam ?? 0) : arsivToplami;
+  const boyut = raporModu ? (raporlar?.boyut ?? 20) : kip === 'metin' ? (sonuc?.boyut ?? 20) : (liste?.boyut ?? 50);
+  // Listenin başındaki rapora giren belgeler (sadece ilk sayfada) ve sonuç sayısına eklenen sayıları.
+  const ustRaporlar = !raporModu && sayfa === 1 ? (raporlar?.satirlar ?? []).slice(0, RAPOR_ILK_KAC) : [];
+  const ekRapor = raporModu ? 0 : (raporlar?.toplam ?? 0);
   const sayfaSayisi = Math.max(1, Math.ceil(toplam / boyut));
   const turAdi = (kod: string) => turler.find((t) => t.kod === kod)?.ad ?? kod;
 
   return (
     <div className="bg-white rounded-xl border border-paper-300 overflow-hidden text-xs">
       <form className="px-4 sm:px-5 py-3 border-b border-paper-200 space-y-2"
-        onSubmit={(e) => { e.preventDefault(); setSayfa(1); setAranan(ara); onAra(ara); }}>
+        onSubmit={(e) => { e.preventDefault(); setSayfa(1); setAranan(ara); }}>
         <div className="flex flex-col sm:flex-row gap-2">
           <span className="flex rounded-lg border border-paper-300 overflow-hidden shrink-0">
             {([['ad', 'Adında ara'], ['metin', 'Metninde ara']] as const).map(([k, ad]) => (
@@ -323,8 +346,9 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
           <select value={tur} onChange={(e) => { setTur(e.target.value); setSayfa(1); }} className="border border-paper-300 rounded-lg px-2 py-2 bg-white">
             <option value="">Bütün türler</option>
             {turler.map((t) => <option key={t.kod} value={t.kod}>{t.ad}</option>)}
+            <option value={RAPOR_TURU}>Rapora giren diğer belgeler (RG kararları, ilanlar, duyurular)</option>
           </select>
-          {kip === 'ad' && (
+          {kip === 'ad' && !raporModu && (
             <select value={durum} onChange={(e) => { setDurum(e.target.value); setSayfa(1); }} className="border border-paper-300 rounded-lg px-2 py-2 bg-white">
               <option value="">Bütün durumlar</option>
               {DURUM_SIRASI.map((d) => <option key={d} value={d}>{METIN_DURUMU[d].ad}</option>)}
@@ -332,7 +356,7 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
               <option value="KALKTI">Siteden kalkan</option>
             </select>
           )}
-          {kip === 'ad' && (
+          {kip === 'ad' && !raporModu && (
             <select value={surum} onChange={(e) => { setSurum(e.target.value); setSayfa(1); }} aria-label="Sürüm"
               className="border border-paper-300 rounded-lg px-2 py-2 bg-white">
               <option value="">Bütün sürümler</option>
@@ -352,15 +376,29 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
         )}
       </form>
       {hata && <p className="px-5 py-3 text-rose-700">{hata}</p>}
-      {sayfa === 1 && (
-        <RaporBelgesiEslesmeleri aranan={aranan}
-          onTumu={() => document.getElementById('rapor-belgeleri')?.scrollIntoView({ behavior: 'smooth' })} />
+      {raporModu && (
+        <div className="divide-y divide-paper-200">
+          {!raporlar && <p className="px-5 py-4 text-stone-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Yükleniyor…</p>}
+          {raporlar && raporlar.satirlar.length === 0 && <p className="px-5 py-4 text-stone-500">{aranan.trim() ? 'Sonuç yok.' : 'Henüz rapora giren belge yok.'}</p>}
+          {raporlar?.satirlar.map((r) => <RaporBelgesiSatiri key={r.id} r={r} onSec={setSeciliRapor} />)}
+        </div>
       )}
-      {kip === 'metin' && (
+      {ustRaporlar.length > 0 && !yukleniyor && (
+        <div className="divide-y divide-paper-200 border-b border-paper-200">
+          {ustRaporlar.map((r) => <RaporBelgesiSatiri key={r.id} r={r} onSec={setSeciliRapor} />)}
+          {ekRapor > ustRaporlar.length && (
+            <button type="button" onClick={() => { setTur(RAPOR_TURU); setSayfa(1); }}
+              className="w-full text-left px-4 sm:px-5 py-2 text-petrol underline hover:bg-paper-100 cursor-pointer">
+              Rapora giren {ekRapor.toLocaleString('tr-TR')} belgenin hepsini göster
+            </button>
+          )}
+        </div>
+      )}
+      {!raporModu && kip === 'metin' && (
         <div className="divide-y divide-paper-200">
           {yukleniyor && <p className="px-5 py-4 text-stone-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Aranıyor…</p>}
           {!yukleniyor && !sonuc && <p className="px-5 py-4 text-stone-500">Metinlerde aramak için bir kelime ya da "ifade" yazın. Kelimenin ekli halleri de bulunur (altın → altının), başka kelimeler bulunmaz (Altınbaş).</p>}
-          {!yukleniyor && sonuc && sonuc.sonuclar.length === 0 && <p className="px-5 py-4 text-stone-500">Sonuç yok.</p>}
+          {!yukleniyor && sonuc && sonuc.sonuclar.length === 0 && ustRaporlar.length === 0 && <p className="px-5 py-4 text-stone-500">Sonuç yok.</p>}
           {!yukleniyor && sonuc?.eksik && <p className="px-5 py-2 text-amber-700">Çok fazla sonuç var, ilk kısmı gösteriliyor. Aramayı daraltın (ifade ya da tür).</p>}
           {!yukleniyor && sonuc?.sonuclar.map((r) => (
             <button key={r.anahtar} type="button" onClick={() => onSec(r.anahtar)}
@@ -381,9 +419,9 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
           ))}
         </div>
       )}
-      {kip === 'ad' && liste && (
+      {!raporModu && kip === 'ad' && liste && (
         <div className="divide-y divide-paper-200">
-          {liste.satirlar.length === 0 && <p className="px-5 py-4 text-stone-500">Sonuç yok.</p>}
+          {liste.satirlar.length === 0 && ustRaporlar.length === 0 && <p className="px-5 py-4 text-stone-500">Sonuç yok.</p>}
           {liste.satirlar.map((m) => (
             <button key={m.anahtar} type="button" onClick={() => onSec(m.anahtar, (m.degisiklik_sayisi ?? 0) > 0 && surum && surum !== 'v1' ? 'degisiklik' : undefined)}
               className="w-full text-left px-4 sm:px-5 py-2.5 hover:bg-paper-100 cursor-pointer flex flex-col sm:flex-row sm:items-start justify-between gap-1">
@@ -413,13 +451,14 @@ const Liste: React.FC<{ turler: ArsivDurumu['turler']; onSec: (anahtar: string, 
         </div>
       )}
       <div className="px-4 sm:px-5 py-2.5 border-t border-paper-200 flex items-center justify-between text-stone-600">
-        <span>{toplam.toLocaleString('tr-TR')} sonuç</span>
+        <span>{(toplam + ekRapor).toLocaleString('tr-TR')} sonuç{ekRapor > 0 && ` (${ekRapor.toLocaleString('tr-TR')} tanesi rapora giren belge)`}</span>
         <span className="flex items-center gap-2">
           <button type="button" disabled={sayfa <= 1} onClick={() => setSayfa((s) => s - 1)} className="px-2 py-1 rounded border border-paper-300 disabled:opacity-40 cursor-pointer">Önceki</button>
           {sayfa} / {sayfaSayisi}
           <button type="button" disabled={sayfa >= sayfaSayisi} onClick={() => setSayfa((s) => s + 1)} className="px-2 py-1 rounded border border-paper-300 disabled:opacity-40 cursor-pointer">Sonraki</button>
         </span>
       </div>
+      {seciliRapor !== null && <RaporBelgesiPenceresi kayitId={seciliRapor} onKapat={() => setSeciliRapor(null)} />}
     </div>
   );
 };

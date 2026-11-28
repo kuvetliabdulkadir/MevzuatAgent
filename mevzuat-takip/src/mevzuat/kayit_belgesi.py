@@ -85,8 +85,9 @@ def _parca(metin: str, kelime: str) -> str | None:
             + "</mark>" + html.escape(duz[yer + len(kelime):son]) + ("…" if son < len(duz) else ""))
 
 
-def liste(session: Session, q: str = "", sayfa: int = 1) -> dict:
-    """Rapora giren belgeler, yeniden eskiye. `q` başlıkta, kaynakçada ya da tam metinde aranır (bütün kelimeler)."""
+def liste(session: Session, q: str = "", sayfa: int = 1, alan: str = "metin", konu: str = "") -> dict:
+    """Rapora giren belgeler, yeniden eskiye. `q`'nun bütün kelimeleri aranır: alan="ad" başlıkta ve kaynakçada
+    (arşivin "Adında ara"sı), alan="metin" bunlara ek tam metinde. `konu` verilirse sadece o konuyla eşleşenler."""
     from sqlalchemy import and_, or_
 
     from mevzuat.filtre import tr_kucuk
@@ -95,18 +96,22 @@ def liste(session: Session, q: str = "", sayfa: int = 1) -> dict:
     sorgu = select(Kayit.id).where(Kayit.rapor_id.is_not(None))
     for k in kelimeler:
         kalip = _sql_kalibi(k)
-        sorgu = sorgu.where(or_(Kayit.baslik.ilike(kalip, escape="\\"), Kayit.kaynakca.ilike(kalip, escape="\\"),
-                                Kayit.icerik.ilike(kalip, escape="\\")))
+        kosullar = [Kayit.baslik.ilike(kalip, escape="\\"), Kayit.kaynakca.ilike(kalip, escape="\\")]
+        if alan != "ad":
+            kosullar.append(Kayit.icerik.ilike(kalip, escape="\\"))
+        sorgu = sorgu.where(or_(*kosullar))
     adaylar = list(session.scalars(sorgu.order_by(Kayit.yayin_tarihi.desc(), Kayit.id.desc())))
     satirlar = []
     for kayit_id in adaylar:
         k = session.get(Kayit, kayit_id)
+        if konu and konu not in (k.eslesmeler or {}):
+            continue
         parca = None
         if kelimeler:
-            tum = tr_kucuk(f"{k.baslik}\n{k.kaynakca}\n{k.icerik or ''}")
+            tum = tr_kucuk(f"{k.baslik}\n{k.kaynakca}" + ("" if alan == "ad" else f"\n{k.icerik or ''}"))
             if not all(x in tum for x in kelimeler):
                 continue
-            if not all(x in tr_kucuk(k.baslik) for x in kelimeler):
+            if alan != "ad" and not all(x in tr_kucuk(k.baslik) for x in kelimeler):
                 parca = _parca(k.icerik or "", kelimeler[0])
         satirlar.append((k, parca))
     toplam = len(satirlar)
@@ -132,7 +137,7 @@ def _ozet(k: Kayit, parca: str | None, gorsel_sayisi: int, belge_var: bool) -> d
 
 def detay(session: Session, kayit_id: int, gorsel_adresi: str) -> dict | None:
     """Rapora giren belgenin tam metni (okunamayan satırlar ayıklanmış), tablo/görselleri, kaynakçası."""
-    from mevzuat.metin_duzen import okunamayanlari_ayikla
+    from mevzuat.metin_duzen import okunamayanlari_ayikla, paragraflari_birlestir
     from mevzuat.rapor import kisa_kaynakca, linksiz
 
     k = session.get(Kayit, kayit_id)
@@ -142,5 +147,5 @@ def detay(session: Session, kayit_id: int, gorsel_adresi: str) -> dict | None:
     return {**_ozet(k, None, 0, belgesi_var_mi(session, k.id)),
             "kaynakca": kisa_kaynakca(k), "eslesmeler": k.eslesmeler,
             "url": k.url if k.url.startswith(("https://", "http://")) else None,
-            "metin": linksiz(metin), "okunamadi": k.icerik_durumu in ("OCR_GEREKLI", "HATA"),
+            "metin": paragraflari_birlestir(linksiz(metin)), "okunamadi": k.icerik_durumu in ("OCR_GEREKLI", "HATA"),
             "gorseller": [gorsel_sozlugu(g, gorsel_adresi) for g in gorseller(session, k.id)]}
