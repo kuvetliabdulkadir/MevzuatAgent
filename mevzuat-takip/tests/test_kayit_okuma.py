@@ -439,3 +439,26 @@ Kaynak: IMF Dünya Ekonomik Görünüm Raporu Ekim 2025"""
     gorunum = gorunum.replace(html_okuma.duz_metinden_gorunum(GRAFIK_TABLO), html_okuma.duz_metinden_gorunum(tablo))
     _, yeni, n = go.gorunumu_onar(gorunum, sayfalar, kok / pdf_yolu, kok)
     assert n == 1 and yeni[1]["yontem"] == "ocr_goruntu" and pdf_okuma.TABLO_UYARISI in yeni[1]["uyari"]
+
+
+@pytest.mark.parametrize("satir,beklenen", [
+    ("GRAFİK I: 1- Sektörel Büyüme Hızları (Zincirlenmiş Hacim, Yüzde Değişme)", True),
+    ("TABLO I: 22- TCMB Net Döviz Alımları", True),
+    ("Tablo 3: Yatırım tutarları", True),
+    ("Şekil 2.1. Başvuru akışı", True),
+    ("Tablo-1", True),
+    ("Tablo 1'de belirtilen oranlar uygulanır.", False),
+    ("Tabloda yer alan kurumlar", False),
+    ("MADDE 4- (1) Grafik tasarım hizmetleri bu kapsamdadır.", False),
+])
+def test_tablo_grafik_basligi(satir, beklenen):
+    from mevzuat import metin_duzen as md
+    assert md.gorsel_basligi_var_mi("Önceki satır\n" + satir) is beklenen
+
+
+def test_basligi_olan_taranmis_sayfa_goruntuyle():
+    """Sayfa 10 gibi: küçük grafik, bozuk satır az ama başlığı var."""
+    from mevzuat import pdf_okuma
+    yazi = ("Tarımda ise sürdürülebilir büyümeye katkının uzun dönem eğilimleriyle uyumlu şekilde gerçekleşmesi "
+            "beklenmektedir.\n" * 15 + "GRAFİK I: 1- Sektörel Büyüme Hızları\n10\n8\n6 5,0\n2023 2024 2025(1 2026(2)")
+    assert pdf_okuma.ocr_sinifi(yazi) == ("ocr_goruntu", pdf_okuma.BASLIK_UYARISI)

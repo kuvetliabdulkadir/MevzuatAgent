@@ -255,6 +255,17 @@ interface SurumSecenekleri {
   donemler: { kod: string; gun: number; sayi: number }[];
 }
 
+// Arama metni bu kadar karakterde kesilir (sunucu da aramanın ilk 300 karakterini kullanır). Sayfa uzunluğunda
+// yapıştırılan metin adrese sığmaz, web sunucusu isteği "adres çok uzun" (414) diye geri çevirirdi.
+const ARAMA_SINIRI = 300;
+function aramayiKirp(metin: string): string {
+  const t = metin.replace(/\s+/g, ' ').trim();
+  if (t.length <= ARAMA_SINIRI) return t;
+  const k = t.slice(0, ARAMA_SINIRI);
+  const bosluk = k.lastIndexOf(' ');
+  return bosluk > ARAMA_SINIRI - 80 ? k.slice(0, bosluk) : k;  // kelimenin ortasından kesme
+}
+
 // Rapora giren Resmî Gazete belgeleri ve duyurular da arşiv kaydı gibi bu listede ve aramada çıkar (sunucuda
 // rapor_arsivi, anahtarları "rapor.N"); türleri arşiv türlerine eşlenir, kalanlar ekTurler'de.
 const Liste: React.FC<{
@@ -263,6 +274,7 @@ const Liste: React.FC<{
 }> = ({ turler, ekTurler, onSec }) => {
   const [ara, setAra] = useState('');
   const [aranan, setAranan] = useState('');
+  const [kisaltildi, setKisaltildi] = useState(false);
   // "ad": başlıkta/anahtarda ara (liste), "metin": tam metinde ara (Faz 2).
   const [kip, setKip] = useState<'ad' | 'metin'>('ad');
   const [tur, setTur] = useState('');
@@ -300,7 +312,12 @@ const Liste: React.FC<{
   return (
     <div className="bg-white rounded-xl border border-paper-300 overflow-hidden text-xs">
       <form className="px-4 sm:px-5 py-3 border-b border-paper-200 space-y-2"
-        onSubmit={(e) => { e.preventDefault(); setSayfa(1); setAranan(ara); }}>
+        onSubmit={(e) => {
+          e.preventDefault(); setSayfa(1);
+          const kisa = aramayiKirp(ara);
+          setKisaltildi(kisa.length < ara.replace(/\s+/g, ' ').trim().length);
+          setAranan(kisa);
+        }}>
         <div className="flex flex-col sm:flex-row gap-2">
           <span className="flex rounded-lg border border-paper-300 overflow-hidden shrink-0">
             {([['ad', 'Adında ara'], ['metin', 'Metninde ara']] as const).map(([k, ad]) => (
@@ -354,6 +371,11 @@ const Liste: React.FC<{
           <p className="text-amber-700">Konular değişti; ilgili listesi yeniden hesaplanıyor (zamanlayıcı birkaç dakika içinde bitirir).</p>
         )}
       </form>
+      {kisaltildi && (
+        <p className="px-5 py-2 text-amber-800 bg-amber-50 border-b border-amber-200">
+          Aranan metin çok uzundu; ilk {ARAMA_SINIRI} karakteriyle arandı.
+        </p>
+      )}
       {hata && <p className="px-5 py-3 text-rose-700">{hata}</p>}
       {kip === 'metin' && (
         <div className="divide-y divide-paper-200">

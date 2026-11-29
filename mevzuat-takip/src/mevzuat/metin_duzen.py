@@ -156,6 +156,18 @@ def sayi_satiri_mi(satir: str) -> bool:
     return n >= 3 and n / len(parcalar) >= 0.4
 
 
+# Tablo, grafik, şekil başlığı: "TABLO I: 1- Dünya...", "GRAFİK I: 7- TCMB...", "Tablo 3: ...", "Şekil 2.1. ...",
+# "Tablo-1". Metindeki atıf ("Tablo 1'de belirtilen") başlık sayılmaz. Taranmış sayfada böyle başlık varsa sayfanın
+# düzeni OCR'da kaybolur; sayfa görüntüyle gösterilir.
+_GORSEL_BASLIGI = re.compile(
+    r"^\s*(?:TABLO|GRAFİK|GRAFIK|ŞEKİL|ŞEKIL|HARİTA|KROKİ|Tablo|Grafik|Şekil|Harita|Kroki)\s*[-–]?\s*"
+    r"(?:[IVXL]+\s*[:.\-–]\s*)?\d+(?:[.\-]\d+)*\s*(?:[:.\-–)]|$)")
+
+
+def gorsel_basligi_var_mi(metin: str) -> bool:
+    return any(_GORSEL_BASLIGI.match(s) for s in metin.splitlines())
+
+
 def sayi_tablosu_var_mi(metin: str) -> bool:
     seri = ara = 0
     for s in (x for x in metin.splitlines() if x.strip()):

@@ -25,8 +25,8 @@ from mevzuat.db import ArsivSurumu, KayitOkumasi
 log = logging.getLogger(__name__)
 
 AYAR_ANAHTARI = "gorunum_onarimi"
-# Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu da görüntüyle.
-SURUM = 2
+# Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu, 3: tablo/grafik/şekil başlığı.
+SURUM = 3
 
 _BOLUM = re.compile(r'<section class="sayfa" data-sayfa="(\d+)">(.*?)</section>', re.DOTALL)
 _SAYFA_NO = re.compile(r'^<p class="sayfa-no">[^<]*</p>')
@@ -66,6 +66,8 @@ def _neden(yazi: str) -> str | None:
         return pdf_okuma.ANLAMSIZ_UYARISI
     if md.sayi_tablosu_var_mi(yazi):
         return pdf_okuma.TABLO_UYARISI
+    if md.gorsel_basligi_var_mi(yazi):
+        return pdf_okuma.BASLIK_UYARISI
     return None
 
 
