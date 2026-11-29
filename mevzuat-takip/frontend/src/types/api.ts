@@ -84,6 +84,7 @@ export interface Kalem {
   gidecek: { ad: string; kisi: number }[];
   gorseller?: BelgeGorseli[]; // belgedeki tablolar ve taranmış tablo/görsel görüntüleri
   belge_var?: boolean; // PDF'in alındığı andaki kopyası saklı
+  arsiv_anahtari?: string; // arşivdeki anahtarı (rapor.N): kopyası ve tam okuması oradan
 }
 
 // Rapora giren belgedeki tablo (satır/hücre; [metin, sütun yayılması]) ya da kesilmiş görüntü.
@@ -93,7 +94,7 @@ export interface BelgeGorseli {
   tur: 'tablo' | 'goruntu';
   aciklama: string;
   satirlar: [string, number][][] | null;
-  url: string | null; // /panel/api/kayit-gorseli/{id}
+  url: string | null; // görüntünün paneldeki adresi (/panel/api/arsiv/goruntu ya da /arsiv/dosya)
   genislik: number | null;
   yukseklik: number | null;
 }
@@ -592,6 +593,7 @@ export interface ArsivSurumu {
   resim_sayisi: number;
   ekler: ArsivEk[];
   rg_yeni: { tarih: string; sayi: string }[];
+  sayfa_kopyasi?: boolean; // rapora giren HTML belgenin alındığı andaki sayfası saklı (indirilir)
 }
 
 export interface ArsivKanit {

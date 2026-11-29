@@ -48,12 +48,12 @@ def test_karisik_pdf_ocr_yoksa_eksik_isaretlenir():
 
 
 def test_bozuk_font_yazisi_cop_sayilir():
-    from mevzuat.icerik import bozuk_yazi_mi, temiz_sayfa_yazisi
+    # Günlük tarama arşivin PDF okuyucusunu kullanır: (cid:N) yazı katmanı "bozuk font", sayfa OCR'a gider.
+    from mevzuat.pdf_okuma import yazi_sorunu
 
-    assert bozuk_yazi_mi("(cid:5)(cid:7)(cid:25)(cid:10)(cid:21) MADDE")
-    assert temiz_sayfa_yazisi("(cid:5)(cid:7)(cid:25)(cid:10)(cid:21)") == ""
-    assert not bozuk_yazi_mi("MADDE 1 – Bu Karar yayımı tarihinde yürürlüğe girer. (cid:3)")
-    assert temiz_sayfa_yazisi("  Normal metin  ") == "Normal metin"
+    assert yazi_sorunu("(cid:5)(cid:7)(cid:25)(cid:10)(cid:21) MADDE 1 – Bu Karar yayımı tarihinde yürürlüğe girer.", 0) \
+        == "bozuk font"
+    assert yazi_sorunu("MADDE 1 – Bu Karar yayımı tarihinde yürürlüğe girer. Bu Kararı Cumhurbaşkanı yürütür.", 0) is None
 
 
 @pytest.mark.ocr
@@ -65,15 +65,15 @@ def test_karisik_pdf_sadece_gorsel_sayfalar_ocrlanir(monkeypatch):
     if not turkce_ocr_var():
         pytest.skip("Tesseract + Türkçe dil dosyası yok (MEVZUAT_TESSDATA ayarlı mı?)")
     istenen = []
-    gercek = ocr.sayfalari_ocr
+    gercek = ocr.goruntu_oku
 
-    def kaydet(veri, klasor, sayfa_nolari=None):
-        istenen.append(sayfa_nolari)
-        return gercek(veri, klasor, sayfa_nolari)
+    def kaydet(goruntu, *a, **kw):
+        istenen.append(goruntu.name)
+        return gercek(goruntu, *a, **kw)
 
-    monkeypatch.setattr(ocr, "sayfalari_ocr", kaydet)
+    monkeypatch.setattr(ocr, "goruntu_oku", kaydet)
     oncesi = belge_icerigi(KARISIK.read_bytes(), "application/pdf")
-    assert istenen == [[0, 1, 2, 3, 4, 5]]  # yazı katmanı çöp olduğu için her sayfa okunur
+    assert len(istenen) == 6  # yazı katmanı çöp olduğu için her sayfa okunur
     assert oncesi.ocr_ile and not oncesi.ocr_gerekli
 
 
@@ -85,16 +85,16 @@ def test_ocr_sayfa_siniri(monkeypatch):
 
     istenen = []
 
-    def sahte_ocr(veri, klasor, sayfa_nolari):
-        istenen.extend(sayfa_nolari)
-        return {i: f"sayfa {i + 1} metni" for i in sayfa_nolari}
+    def sahte_ocr(goruntu, *a, **kw):
+        no = int(goruntu.stem)
+        istenen.append(no)
+        return f"sayfa {no + 1} metni. Bu sayfada okunan karar metni yer almaktadır ve yürürlüğe girer."
 
     monkeypatch.setattr(ocr, "ocr_kullanilabilir", lambda: True)
-    monkeypatch.setattr(ocr, "sayfalari_ocr", sahte_ocr)
-    monkeypatch.setattr(icerik_modulu, "OCR_SAYFA_SINIRI", 1)
+    monkeypatch.setattr(ocr, "goruntu_oku", sahte_ocr)
     veri = (FIXTURES / "rg_20261001-3-2_taranmis.pdf").read_bytes()  # 2 sayfa, tamamı görüntü
 
-    sonuc = belge_icerigi(veri, "application/pdf")
+    sonuc = icerik_modulu.pdf_metni(veri, en_fazla_ocr=1)
     assert istenen == [0]
     assert sonuc.ocr_ile and "sayfa 1 metni" in sonuc.metin and "sayfa 2" not in sonuc.metin
     assert "Belge 2 sayfa; otomatik okuma ilk 1 taranmış sayfayla sınırlandı" in sonuc.metin

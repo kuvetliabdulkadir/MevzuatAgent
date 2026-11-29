@@ -22,8 +22,8 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from mevzuat import alicilar, kayit_belgesi, surum
-from mevzuat.metin_duzen import OKUNAMAYAN, okunamayanlari_ayikla, paragraflari_birlestir
+from mevzuat import alicilar, kayit_okuma, surum
+from mevzuat.metin_duzen import OKUNAMAYAN, okunamayanlari_ayikla
 from mevzuat.db import Gonderim, Kayit, KonuTanimi, Rapor
 from mevzuat.filtre import TUM_DUYURULAR, tr_kucuk
 from mevzuat.mail import Ek, Mail, MailGonderici
@@ -132,7 +132,7 @@ class RaporKalemi:
     nedenler: list[tuple[str, str]] = field(default_factory=list)
     # Belgenin resmî kaynaktaki adresi (sadece http ve https), rapor_olustur doldurur.
     kaynak_linki: str | None = None
-    # Belgedeki tablolar ve taranmış tablo/görsel bölümleri (db.KayitGorseli, kayit_belgesi.sakla), _kalem doldurur.
+    # Belgedeki tablolar ve görüntüler, belgedeki sırasıyla (kayit_okuma.parcalar: arşivle aynı okuma), _kalem doldurur.
     gorseller: list = field(default_factory=list)
     # Maile girenler ({aciklama, sayfa, satirlar, satir_fazlasi, cid, genislik}) ve girmeyen sayısı, rapor_olustur doldurur.
     mail_gorselleri: list[dict] = field(default_factory=list)
@@ -506,7 +506,6 @@ def _kalem(no: int, kayit: Kayit, session: Session | None = None) -> RaporKalemi
     # OCR'da harf yığınına dönen tablo/görsel satırları ayıklanır (özet, öne çıkan cümle ve metin taslağı için).
     metin = okunamayanlari_ayikla(metin, ocr=kayit.icerik_durumu == "OCR_ILE_OKUNDU")
     metin = re.sub(r"\n{3,}", "\n\n", metin) or None
-    gosterim = paragraflari_birlestir(metin) if metin else None
     # Özet cümlesi ve (özetle aynı olmayan, başlığı tekrarlamayan) en fazla 2 öne çıkan cümle.
     ozet = ozet_cumlesi(metin, kayit.baslik) if metin else None
     one_cikan = [
@@ -522,13 +521,12 @@ def _kalem(no: int, kayit: Kayit, session: Session | None = None) -> RaporKalemi
         yururluk=yururluk(metin, kayit.yayin_tarihi) if metin else None,
         one_cikanlar=one_cikan,
         kaynakca=kisa_kaynakca(kayit),
-        # Gösterilen metin paragraflara birleştirilir (cümle ortasından kırık satırlar); yukarıdakiler ham satırlarla.
-        metin=gosterim[:OZET_UZUNLUGU] if gosterim else None,
-        kisaltildi=bool(gosterim and len(gosterim) > OZET_UZUNLUGU),
+        metin=metin[:OZET_UZUNLUGU] if metin else None,
+        kisaltildi=bool(metin and len(metin) > OZET_UZUNLUGU),
         ocr=kayit.icerik_durumu == "OCR_ILE_OKUNDU",
         # Özet zaten MADDE 1'in ilk cümlesi (çoğu zaman Amaç); aynı cümle iki kez yazılmaz.
         hakkinda=[(ad, c) for ad, c in hakkinda_satirlari(metin) if not (ozet and c.startswith(ozet[:60]))] if metin else [],
-        gorseller=kayit_belgesi.gorseller(session, kayit.id) if session is not None and kayit.id else [],
+        gorseller=kayit_okuma.parcalar(kayit_okuma.getir(session, kayit.id)) if session is not None and kayit.id else [],
     )
 
 
@@ -558,39 +556,30 @@ MAIL_GORUNTU_SINIRI = 3 * 1024 * 1024
 MAIL_TABLO_SATIRI = 30
 
 
-# Tablo satırları gösterim için: [(metin, yayılma)]. pdfplumber birleşik hücrenin devamını None verir, önceki hücre genişler.
-def tablo_hucreleri(tablo: list[list], sinir: int | None = None) -> tuple[list[list[tuple[str, int]]], int]:
-    satirlar = []
-    for s in tablo[:sinir] if sinir else tablo:
-        hucreler: list[tuple[str, int]] = []
-        for h in s:
-            if h is None:
-                if hucreler:
-                    hucreler[-1] = (hucreler[-1][0], hucreler[-1][1] + 1)
-                continue
-            hucreler.append((linksiz(str(h)), 1))
-        if hucreler:
-            satirlar.append(hucreler)
-    return satirlar, (max(0, len(tablo) - sinir) if sinir else 0)
-
-
 # Kalemlerin maile girecek tablo/görselleri; görüntüler mailin içine gömülür (cid), tablolar HTML tablo olur.
-def _mail_gorselleri(kalemler: list[RaporKalemi]) -> list[Ek]:
+def _mail_gorselleri(kalemler: list[RaporKalemi], session: Session | None) -> list[Ek]:
+    from mevzuat.arsiv import arsiv_klasoru
+
     gomulu: list[Ek] = []
     bayt = 0
+    kok = arsiv_klasoru()
     for kalem in kalemler:
         secilen = kalem.gorseller[:MAIL_KALEM_GORSEL]
         kalem.gorsel_fazlasi = len(kalem.gorseller) - len(secilen)
         kalem.mail_gorselleri = []
-        for g in secilen:
-            d = {"aciklama": g.aciklama, "sayfa": g.sayfa, "genislik": g.genislik, "satirlar": None,
+        for i, g in enumerate(secilen):
+            d = {"aciklama": g["aciklama"], "sayfa": g["sayfa"], "genislik": None, "satirlar": None,
                  "satir_fazlasi": 0, "cid": None}
-            if g.tablo:
-                d["satirlar"], d["satir_fazlasi"] = tablo_hucreleri(g.tablo, MAIL_TABLO_SATIRI)
-            elif g.png and bayt + len(g.png) <= MAIL_GORUNTU_SINIRI:
-                d["cid"] = f"gorsel{g.id}@mevzuat-takip"
-                gomulu.append(Ek(f"gorsel{g.id}.png", g.png, "image/png", cid=d["cid"]))
-                bayt += len(g.png)
+            if g["tur"] == "tablo":
+                satirlar = [[(linksiz(m), y) for m, y in satir] for satir in g["satirlar"]]
+                d["satirlar"] = satirlar[:MAIL_TABLO_SATIRI]
+                d["satir_fazlasi"] = max(0, len(satirlar) - MAIL_TABLO_SATIRI)
+            elif session is not None and (png := kayit_okuma.goruntu_baytlari(session, g, kok)) \
+                    and bayt + len(png) <= MAIL_GORUNTU_SINIRI:
+                ad = f"gorsel{kalem.no}-{i + 1}.png"
+                d["cid"] = f"{ad}@mevzuat-takip"
+                gomulu.append(Ek(ad, png, "image/png", cid=d["cid"]))
+                bayt += len(png)
             kalem.mail_gorselleri.append(d)
     return gomulu
 
@@ -658,7 +647,7 @@ def rapor_olustur(
             ekler.append(ek)
             kalem.ek_adi = ek.dosya_adi
 
-    gomulu = _mail_gorselleri(kalemler)
+    gomulu = _mail_gorselleri(kalemler, session)
 
     # Kalemleri iş kollarına göre grupla (raporun başındaki "iş koluna göre" özeti).
     is_kollari: dict[str, list[RaporKalemi]] = {}

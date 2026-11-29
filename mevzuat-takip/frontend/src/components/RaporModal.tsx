@@ -484,8 +484,8 @@ const KalemKarti: React.FC<{
           className="ml-2 font-medium text-sky-800 underline hover:text-sky-950">Kaynağa git ↗</a>
       )}
       {/* Belgenin alındığı andaki kopyası (kaynakta kalksa ya da değişse de rapora giren hali). */}
-      {k.belge_var && (
-        <a href={`/panel/api/kayit-belgesi/${k.id}`} target="_blank" rel="noopener noreferrer"
+      {k.belge_var && k.arsiv_anahtari && (
+        <a href={`/panel/api/arsiv/mevzuat/${encodeURIComponent(k.arsiv_anahtari)}/pdf`} target="_blank" rel="noopener noreferrer"
           className="ml-2 font-medium text-sky-800 underline hover:text-sky-950">Saklanan PDF ↗</a>
       )}
     </div>

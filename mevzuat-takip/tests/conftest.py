@@ -11,6 +11,12 @@ def ocr_varsayilan_kapali(request, monkeypatch):
         monkeypatch.setattr(ocr, "tesseract_yolu", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def gecici_arsiv_klasoru(tmp_path, monkeypatch):
+    """Testler projenin arşiv klasörüne (OCR önbelleği, belge kopyaları) yazmaz, okumaz."""
+    monkeypatch.setenv("MEVZUAT_ARSIV_KLASORU", str(tmp_path / "arsiv"))
+
+
 def turkce_ocr_var() -> bool:
     """Gerçek OCR testleri için: Tesseract VE Türkçe dil dosyası var mı?"""
     import os

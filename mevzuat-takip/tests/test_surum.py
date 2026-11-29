@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
+from mevzuat.icerik import html_metni
 from mevzuat import arsiv, arsiv_cekim, pipeline, rapor, surum
 from mevzuat.db import (
     ArsivArama,
@@ -129,7 +130,7 @@ def test_bolum_bulunamazsa_hata():
 
 
 def test_bolumler_gercek_yonetmelik():
-    b = surum.bolumler(surum.html_metni(KUYUM_HTML))
+    b = surum.bolumler(html_metni(KUYUM_HTML))
     adlar = list(b)
     assert adlar[0] == "Başlangıç" and adlar[1] == "Madde 1"
     assert "Geçici Madde 1" in adlar and "Madde 15" in adlar
@@ -143,8 +144,8 @@ def test_bolum_adlari_turkce_ve_atiflar_baslik_degil():
 
 
 def test_farklar_uc_tur():
-    eski = surum.html_metni(KUYUM_HTML)
-    farklar = surum.farklar(eski, surum.html_metni(_degistir(KUYUM_HTML)))
+    eski = html_metni(KUYUM_HTML)
+    farklar = surum.farklar(eski, html_metni(_degistir(KUYUM_HTML)))
     turler = {(f.bolum, f.tur) for f in farklar}
     assert ("Madde 6", "değişti") in turler
     assert ("Ek Madde 1", "eklendi") in turler

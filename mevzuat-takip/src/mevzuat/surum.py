@@ -57,7 +57,6 @@ from mevzuat.db import (
     SistemAyari,
 )
 from mevzuat.filtre import Konu, eslesmeler, genel_dislama, is_kollari
-from mevzuat.icerik import html_metni
 
 log = logging.getLogger(__name__)
 
@@ -199,17 +198,6 @@ def guncellenenleri_cek(client: httpx.Client) -> list[Guncellenen]:
             return liste
         log.info("mevzuat.gov.tr: bugün güncellenenler listesi boş geldi (deneme %d/%d)", deneme + 1, LISTE_DENEME)
     return []
-
-
-# Bir mevzuatın güncel metnini indirip düz metne çevirir.
-def metin_cek(client: httpx.Client, anahtar_: str) -> str:
-    response = client.get(metin_url(anahtar_))
-    response.raise_for_status()
-    metin = html_metni(response.text)
-    if len(metin) < 200:
-        # Olmayan numara da 200 dönüyor (boş sayfa). Boş metni sürüm diye saklarsak sonra "her şey eklendi" çıkar.
-        raise ValueError(f"{anahtar_}: metin boş geldi ({len(metin)} karakter)")
-    return metin
 
 
 # Metnin SHA-256 özeti. Metin bir harf bile değişse özet tamamen değişir, böylece metnin değişip değişmediği hızlıca anlaşılır.

@@ -15,6 +15,10 @@ okunmadan kalıyordu (25 belgede 599 sayfa). OCR da 30 sayfada kesiliyordu (66 b
      satır satır ("hücre | hücre") yer alır, arama ve fark için.
   5. Bir sayfa okunamazsa (OCR zaman aşımı, Tesseract yok) sadece o sayfa "okunamadı" olur, belge kesilmez ve
      kalite "kusurlu" işaretlenir.
+  6. Düz OCR metni çıkan sayfada OCR'ın harf yığınına çevirdiği satırlar varsa (taranmış tablo, işaret kutuları)
+     o bölgeler sayfadan kesilip görünüme eklenir (taranmis_bolge); görünümde yığının yerine "okunamayan bölüm" notu
+     yazılır. Metin değişmez (arama, fark ve sürüm özeti aynı kalır).
+Arşiv, günlük tarama ve rapora giren belgeler aynı okuyucuyu kullanır (arsiv_cekim.belge_oku).
 """
 
 import html as html_lib
@@ -28,7 +32,7 @@ from pathlib import Path
 import pdfplumber
 import pypdfium2
 
-from mevzuat import html_okuma, metin_duzen as md, ocr
+from mevzuat import html_okuma, metin_duzen as md, ocr, taranmis_bolge
 
 log = logging.getLogger(__name__)
 
@@ -181,9 +185,10 @@ def _okuma_bicimi(yontemler: set[str]) -> str:
 
 def pdf_oku(pdf_yolu: Path, kok: Path, goruntu_klasoru: str, onbellek_yolu: Path | None = None,
             ocr_acik: bool | None = None, paralel: int | None = None,
-            ilerle=lambda yapilan, toplam: None) -> PdfOkuma:
+            ilerle=lambda yapilan, toplam: None, en_fazla_ocr: int | None = None) -> PdfOkuma:
     """`kok` arşiv klasörü; sayfa ve tablo görüntüleri kok/goruntu_klasoru altına yazılır, yolları ona göre döner.
-    `ocr_acik` verilmezse Tesseract varsa OCR yapılır."""
+    `ocr_acik` verilmezse Tesseract varsa OCR yapılır. `en_fazla_ocr` verilirse sadece ilk o kadar taranmış sayfa
+    OCR'lanır (günlük tarama; arşivde sınır yok), kalanlar "okunamadı" olur ve metne not düşülür."""
     o = _Okunus(pdf_yolu, kok, goruntu_klasoru)
     ocr_gereken: list[tuple[int, str]] = []
     with pdfplumber.open(str(pdf_yolu)) as pdf:
@@ -194,6 +199,10 @@ def pdf_oku(pdf_yolu: Path, kok: Path, goruntu_klasoru: str, onbellek_yolu: Path
             if (yazi := _yazi_katmanini_oku(o, sayfa, i)) is not None:
                 ocr_gereken.append((i, yazi))
             ilerle(i + 1, sayfa_sayisi)
+    if en_fazla_ocr is not None and len(ocr_gereken) > en_fazla_ocr:
+        for i, yazi in ocr_gereken[en_fazla_ocr:]:
+            _okunamadi(o, i, yazi, OcrSiniri(f"otomatik okuma ilk {en_fazla_ocr} taranmış sayfayla sınırlı"))
+        ocr_gereken = ocr_gereken[:en_fazla_ocr]
     if ocr_gereken:
         acik = ocr.ocr_kullanilabilir() if ocr_acik is None else ocr_acik
         sonuclar = _ocr_calistir(pdf_yolu, [i for i, _ in ocr_gereken], acik, paralel or ocr.paralel_sayisi(),
@@ -358,8 +367,13 @@ def ocr_sinifi(sonuc: str) -> tuple[str, str | None]:
     return "ocr", None
 
 
+class OcrSiniri(Exception):
+    pass
+
+
 def _okunamadi(o: _Okunus, i: int, yazi: str, sonuc: Exception | None) -> None:
-    neden = "OCR yapılamadı (Tesseract yok)" if sonuc is None else f"OCR hatası: {sonuc}"
+    neden = ("OCR yapılamadı (Tesseract yok)" if sonuc is None else str(sonuc) if isinstance(sonuc, OcrSiniri)
+             else f"OCR hatası: {sonuc}")
     o.bilgi[i]["yontem"] = "okunamadi"
     o.bilgi[i]["uyari"].append(neden[:200])
     o.kusurlar.append(f"s. {i + 1} okunamadı: {neden[:120]}")
@@ -383,6 +397,8 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
                 bilgi["uyari"].append(uyari)
             if sinif == "ocr":
                 o.duz_sayfa(i, md.satirlari_birlestir(sonuc))
+                goruntu_pdf = goruntu_pdf or pypdfium2.PdfDocument(str(o.pdf_yolu))
+                _bolgeleri_kes(o, goruntu_pdf, i, taranmis_bolge.bozuk_satir_var_mi(sonuc))
                 continue
             yol = o.goruntu_yolu(i)
             if not (o.kok / yol).exists():
@@ -403,6 +419,38 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
     finally:
         if goruntu_pdf is not None:
             goruntu_pdf.close()
+
+
+# Düz OCR sayfasındaki okunamayan bölgeler (taranmis_bolge): görünümde yığın satırların yerine not, altında bölgelerin
+# sayfadan kesilmiş görüntüleri. Hata sayfayı bozmaz, sadece görüntü çıkmaz.
+def _bolgeleri_kes(o: _Okunus, pdf: pypdfium2.PdfDocument, i: int, bozuk_satir: bool) -> None:
+    """Çizgili tablolar her düz OCR sayfasında aranır; bozuk satır bölgeleri (ikinci bir Tesseract okuması ister)
+    sadece metninde harf yığını satır olan sayfada."""
+    bilgi = o.bilgi[i]
+    try:
+        resim = pdf[i].render(scale=ocr.DPI / 72).to_pil()
+        with tempfile.TemporaryDirectory() as tmp:
+            yol = Path(tmp) / "sayfa.png"
+            if bozuk_satir:
+                resim.save(yol)
+            bulunan = taranmis_bolge.bolgeler(resim, yol if bozuk_satir else None)
+    except Exception as e:
+        log.warning("Okunamayan bölgeler bulunamadı %s s.%d: %r", o.pdf_yolu, i + 1, e)
+        bilgi["uyari"].append(f"okunamayan bölge aranamadı: {e!r}"[:200])
+        return
+    figurler = []
+    for n, (kutu, tablo) in enumerate(bulunan, start=1):
+        goruntu = o.goruntu_yolu(i, f"-bolge{n}")
+        hedef = o.kok / goruntu
+        if not hedef.exists():
+            hedef.parent.mkdir(parents=True, exist_ok=True)
+            hedef.write_bytes(taranmis_bolge.png(resim.crop(kutu)))
+        ad = "tablo (taranmış)" if tablo else "okunamayan bölüm (taranmış tablo ya da görsel)"
+        figurler.append(_goruntu_html(goruntu, f"s. {i + 1} {ad}" + (f" {n}" if len(bulunan) > 1 else ""),
+                                      "bolge-goruntusu"))
+    if figurler:
+        bilgi["bolge_goruntu"] = len(figurler)
+        o.gorunum[i] = [html_okuma.duz_metinden_gorunum(md.okunamayanlari_ayikla(o.metin[i], ocr=True))] + figurler
 
 
 # Bir resim dosyasını (HTML sayfasındaki gövde resmi, ek içindeki resim) okur. Anlamsızsa (fotoğraf, harita) boş döner.

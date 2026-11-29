@@ -51,7 +51,7 @@ from mevzuat import (
     alicilar,
     arsiv,
     gecmis,
-    kayit_belgesi,
+    kayit_okuma,
     kaynak_bulucu,
     kaynak_yonetimi,
     konu_yonetimi,
@@ -61,7 +61,7 @@ from mevzuat import (
 from mevzuat import panel_ayarlari
 from mevzuat import rapor as rapor_modulu
 from mevzuat.db import (
-    AliciGrubu, ApiAnahtari, Denetim, KaynakTanimi, KayitGorseli, KonuTanimi, Kullanici, MenuOgesi, ParolaLinki, Rapor,
+    AliciGrubu, ApiAnahtari, Denetim, KaynakTanimi, KonuTanimi, Kullanici, MenuOgesi, ParolaLinki, Rapor,
 )
 from mevzuat.http import make_client
 from mevzuat.mail import DosyaGonderici, Mail, MailGonderici
@@ -105,8 +105,8 @@ TARAYICIDA_ACILANLAR = ("/api/dokuman", "/api/dokuman/indir")
 # Arşiv dosyaları da tarayıcıda açılır: "Orijinal" sekmesindeki çerçeve (iframe), "İndir" bağlantıları ve yeni sekmede
 # açılan resim tarayıcının kendi isteğidir (sec-fetch-mode: navigate). Sadece okuma, oturum çerezi gerekir ve çerez
 # same_site=strict olduğundan başka siteden gelen açılışta gönderilmez.
-# Rapora giren belgenin tablo/görsel görüntüsü ve saklanan PDF kopyası da öyle (rapor penceresinde "Saklanan PDF", resme tıklama).
-TARAYICIDA_ACILAN_ARSIV = re.compile(r"/panel/api/(arsiv/(dosya/[^/]+|mevzuat/[^/]+/pdf|goruntu)|kayit-gorseli/\d+|kayit-belgesi/\d+)")
+# Rapora giren belgenin kopyası da aynı adresten açılır (/arsiv/mevzuat/rapor.N/pdf).
+TARAYICIDA_ACILAN_ARSIV = re.compile(r"/panel/api/arsiv/(dosya/[^/]+|mevzuat/[^/]+/pdf|goruntu)")
 # Dış sistemlerin API anahtarını gönderdiği başlık.
 API_BASLIGI = "X-API-Anahtari"  # eski biçim, hâlâ kabul edilir ama dokümanda sadece "Authorization: Bearer" var
 # Aynı anahtarın son kullanım zamanı en fazla dakikada bir yazılır.
@@ -135,7 +135,7 @@ API_GRUPLARI = {
     "parola-linki": "Oturum ve giriş", "menu": "Menü", "raporlar": "Raporlar", "gruplar": "Alıcı grupları",
     "kaynaklar": "Kaynaklar", "kaynak-tipleri": "Kaynaklar", "konular": "Konular", "tarama": "Tarama",
     "zamanlama": "Tarama", "kullanicilar": "Kullanıcılar", "denetim": "Denetim kaydı", "ayarlar": "Ayarlar",
-    "api-anahtarlari": "API anahtarları", "arsiv": "Arşiv", "kayit-gorseli": "Raporlar", "kayit-belgesi": "Raporlar",
+    "api-anahtarlari": "API anahtarları", "arsiv": "Arşiv",
 }
 
 # "anahtar@v2" biçimli değişen mevzuat kaydının arşivdeki karşılığı {anahtar, surum}; eski biçimde (MetinSurumu) None.
@@ -704,9 +704,13 @@ def uygulama_olustur(
                     "hakkinda": [{"ad": ad, "metin": metin} for ad, metin in k.hakkinda],
                     # Arşivle bağlı "güncel metni değişti" kalemi: panel arşivdeki tam karşılaştırmayı açar.
                     "arsiv_surumu": _arsiv_surumu(k.kayit), "haric": k.kayit.haric,
-                    # Belgedeki tablolar (satır/hücre) ve taranmış tablo/görsel görüntüleri; saklanan PDF kopyası.
-                    "gorseller": [kayit_belgesi.gorsel_sozlugu(g, f"{PANEL_ON_EK}/kayit-gorseli") for g in k.gorseller],
-                    "belge_var": kayit_belgesi.belgesi_var_mi(db, k.kayit.id),
+                    # Belgedeki tablolar (satır/hücre) ve görüntüler (arşivle aynı okuma, kayit_okuma.parcalar);
+                    # belgenin saklanan kopyası arşivdeki adresinden (/arsiv/mevzuat/rapor.N/pdf).
+                    "gorseller": [{"id": i, "sayfa": g["sayfa"], "tur": g["tur"], "aciklama": g["aciklama"],
+                                   "satirlar": g.get("satirlar"), "url": kayit_okuma.parca_adresi(g, PANEL_ON_EK),
+                                   "genislik": None, "yukseklik": None} for i, g in enumerate(k.gorseller)],
+                    "belge_var": bool((ko := kayit_okuma.getir(db, k.kayit.id)) and ko.pdf_yolu),
+                    "arsiv_anahtari": kayit_okuma.anahtar(k.kayit.id),
                     # Onaylayıcı belgenin aslına baksın diye resmî adres, sadece http ve https.
                     "url": k.kayit.url if k.kayit.url.startswith(("https://", "http://")) else None,
                     # Başlıkta kelimesi yakalanan konuların açıklamaları, bu konu bizi neden ilgilendiriyor.
@@ -1358,47 +1362,20 @@ def uygulama_olustur(
     @api.get("/arsiv/mevzuat/{anahtar}/pdf")
     def arsiv_pdf(request: Request, anahtar: str, surum: int | None = None, tur: str = "site", indir: bool = False):
         from mevzuat import rapor_arsivi
-        if anahtar.startswith(rapor_arsivi.ONEK):  # rapora giren belgenin saklanan kopyası
+        if anahtar.startswith(rapor_arsivi.ONEK):  # rapora giren belgenin saklanan kopyası (tur=sayfa: HTML kopyası)
             with Oturum() as db:
                 giris_gerekli(request, db)
-                b = rapor_arsivi.pdf(db, anahtar)
-                if b is None:
-                    raise HTTPException(404, "Belgenin kopyası saklanmamış.")
-                return _belge_pdf_cevabi(b.veri, f"{anahtar}.pdf", indir)
+                bulunan = rapor_arsivi.dosya(db, anahtar, "sayfa" if tur == "sayfa" else "pdf")
+            if bulunan is None:
+                raise HTTPException(404, "Belgenin kopyası saklanmamış.")
+            # HTML kopyası panelde açılmaz (başkasının sayfası panelin adresinde çalışmasın), indirilir.
+            return arsiv_dosya_cevabi(bulunan[0], bulunan[1], bulunan[2], indir or bulunan[2] == "html")
         with Oturum() as db:
             giris_gerekli(request, db)
             bulunan = arsiv.surum_pdf(db, anahtar, surum, "metin" if tur == "metin" else "site")
         if bulunan is None:
             raise HTTPException(404, "Bu sürümün PDF'i arşivde yok.")
         return arsiv_dosya_cevabi(bulunan[0], bulunan[1], "pdf", indir)
-
-    # Rapora giren belgenin tablo/görsel görüntüsü ve saklanan PDF kopyası (rapor penceresi ve arşiv).
-    @api.get("/kayit-gorseli/{gorsel_id}")
-    def kayit_gorseli(request: Request, gorsel_id: int):
-        with Oturum() as db:
-            giris_gerekli(request, db)
-            g = db.get(KayitGorseli, gorsel_id)
-            if g is None or not g.png:
-                raise HTTPException(404, "Görüntü yok.")
-            return Response(g.png, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
-
-    @api.get("/kayit-belgesi/{kayit_id}")
-    def kayit_belgesi_pdf(request: Request, kayit_id: int, indir: bool = False):
-        with Oturum() as db:
-            giris_gerekli(request, db)
-            b = kayit_belgesi.belge(db, kayit_id)
-            if b is None:
-                raise HTTPException(404, "Belgenin kopyası saklanmamış.")
-            return _belge_pdf_cevabi(b.veri, f"belge-{kayit_id}.pdf", indir)
-
-    def _belge_pdf_cevabi(veri: bytes, ad: str, indir: bool) -> Response:
-        kip = "attachment" if indir else "inline"
-        return Response(veri, media_type="application/pdf", headers={
-            "Content-Disposition": f'{kip}; filename="{ad}"',
-            # Satır içi PDF panelde çerçevede açılabilir; başka site çerçeveye alamaz (arsiv_dosya_cevabi gibi).
-            "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
-                                       "frame-ancestors 'self'",
-            "Cache-Control": "private, max-age=3600"})
 
     # Bir arşiv işinin ayrıntılı günlüğü: özet ve kayıtlar (`sadece=hata|uyari`).
     @api.get("/arsiv/gunluk/{istek_id}")

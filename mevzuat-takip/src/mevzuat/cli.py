@@ -185,21 +185,25 @@ def ilgili_komutu(args: argparse.Namespace) -> None:
             print(f"  Kaynak: {k.kaynakca}\n")
 
 
-# "rapor-belgeleri-doldur": bu özellikten önce rapora giren (ya da onay bekleyen) PDF belgelerin kopyası ve
-# tablo/görselleri. Günlük iş yenileri zaten kendisi saklar.
-def rapor_belgeleri_doldur_komutu(args: argparse.Namespace) -> None:
-    from mevzuat import kayit_belgesi
-    from mevzuat.db import KayitBelgesi
+# "rapor-belgeleri-oku": rapora giren (ya da ilgili) belgeleri arşivle aynı okuyucuyla yeniden okur ve saklar
+# (sayfa kopyası, resimler, ekler, görüntüler). Günlük iş yenileri zaten kendisi okur; bu, eskiler için.
+def rapor_belgeleri_oku_komutu(args: argparse.Namespace) -> None:
+    from mevzuat import kayit_okuma
+    from mevzuat.arsiv import Istemci, arsiv_klasoru
+    from mevzuat.db import KayitBelgesi, KayitOkumasi
 
     engine = make_engine()
     migrate(engine)
     sinir = date.today() - timedelta(days=args.gun)
+    kok = arsiv_klasoru()
+    kok.mkdir(parents=True, exist_ok=True)
     with Session(engine) as session, make_client() as client:
         sorgu = select(Kayit).where(Kayit.ilgili, Kayit.yayin_tarihi >= sinir,
                                     Kayit.icerik_durumu != "BEKLIYOR").order_by(Kayit.id)
         if not args.yeniden:
-            sorgu = sorgu.where(~select(KayitBelgesi.kayit_id).where(KayitBelgesi.kayit_id == Kayit.id).exists())
+            sorgu = sorgu.where(~select(KayitOkumasi.kayit_id).where(KayitOkumasi.kayit_id == Kayit.id).exists())
         kayitlar = session.scalars(sorgu).all()
+        istemci = Istemci(client)
         print(f"{len(kayitlar)} kayıt")
         for k in kayitlar:
             if k.degisiklikler or not k.url.startswith(("http://", "https://")):
@@ -207,14 +211,25 @@ def rapor_belgeleri_doldur_komutu(args: argparse.Namespace) -> None:
             try:
                 cevap = client.get(k.url)
                 cevap.raise_for_status()
+                veri, tur = cevap.content, cevap.headers.get("content-type", "")
+                charset = cevap.charset_encoding
             except Exception as e:
-                print(f"  #{k.id} indirilemedi: {e!r}")
+                # Kaynakta kalkmış belge: daha önce saklanan PDF kopyası varsa ondan okunur.
+                eski = session.get(KayitBelgesi, k.id)
+                if eski is None:
+                    print(f"  #{k.id} indirilemedi, kopyası da yok: {e!r}")
+                    continue
+                veri, tur, charset = eski.veri, eski.mime, None
+            try:
+                with session.begin_nested():
+                    ko = kayit_okuma.oku_ve_sakla(session, istemci, k, veri, tur, kok, datetime.now(), charset)
+                session.commit()
+            except Exception as e:
+                session.rollback()
+                print(f"  #{k.id} okunamadı: {e!r}")
                 continue
-            if cevap.content[:5] != b"%PDF-":
-                continue  # HTML belge: metni zaten kayıtta, kopya ve görsel yok
-            sayi = kayit_belgesi.sakla(session, k, cevap.content)
-            session.commit()
-            print(f"  #{k.id} {sayi} tablo/görsel · {k.baslik[:80]}")
+            print(f"  #{k.id} {ko.okuma} · {len(ko.ekler)} ek · {len(kayit_okuma.parcalar(ko))} tablo/görüntü · "
+                  f"{k.baslik[:70]}")
 
 
 # "onizle" komutu, raporun nasıl görüneceğini dosyaya yazar, hiçbir şeyi işaretlemez ya da göndermez.
@@ -694,11 +709,11 @@ def main() -> None:
     il.add_argument("--gun", type=int, default=7)
     il.set_defaults(func=ilgili_komutu)
 
-    rb = alt.add_parser("rapor-belgeleri-doldur",
-                        help="İlgili PDF belgelerin kopyasını ve tablo/görsellerini sonradan sakla")
-    rb.add_argument("--gun", type=int, default=60, help="son N günde yayımlananlar (varsayılan 60)")
-    rb.add_argument("--yeniden", action="store_true", help="kopyası olanları da yeniden işle")
-    rb.set_defaults(func=rapor_belgeleri_doldur_komutu)
+    rb = alt.add_parser("rapor-belgeleri-oku",
+                        help="İlgili belgeleri arşivle aynı okuyup sakla (sayfa kopyası, ekler, resimler, görüntüler)")
+    rb.add_argument("--gun", type=int, default=60, help="Son kaç günün kayıtları (varsayılan 60)")
+    rb.add_argument("--yeniden", action="store_true", help="Okuması saklı olanları da yeniden oku")
+    rb.set_defaults(func=rapor_belgeleri_oku_komutu)
 
     rg = alt.add_parser("rg", help="Resmî Gazete fihristini listele")
     rg.add_argument("--tarih", help="YYYY-MM-DD (varsayılan: bugün)")

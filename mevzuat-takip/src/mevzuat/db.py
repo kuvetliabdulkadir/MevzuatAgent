@@ -201,8 +201,27 @@ class Kayit(Base):
     degisiklikler: Mapped[list | None] = mapped_column(JSON)
 
 
-# Rapora giren belgenin tabloları ve okunamayan bölümlerinin görüntüsü (belge_gorselleri.cikar). Sadece ilgili
-# kayıtlar için saklanır; rapor kalemi (mail, panel) ve arşivdeki "rapora giren belgeler" bunları gösterir.
+# Rapora giren belgenin arşivle aynı okunuşu (arsiv_cekim.belge_oku): görünüm, ekler, resimler, sayfa/tablo
+# görüntüleri; dosyalar arşiv klasöründe ("rapor.<kayıt no>" klasörleri). Panel, rapor penceresi ve mail bunu gösterir.
+class KayitOkumasi(Base):
+    __tablename__ = "kayit_okumalari"
+
+    kayit_id: Mapped[int] = mapped_column(ForeignKey("kayitlar.id"), primary_key=True)
+    okundu: Mapped[datetime]
+    okuyucu_surumu: Mapped[int]
+    okuma: Mapped[str] = mapped_column(String(20))  # arsiv_surumleri.okuma ile aynı
+    gorunum: Mapped[str | None] = mapped_column(Text)
+    arama_metni: Mapped[str | None] = mapped_column(Text)
+    sayfa_yolu: Mapped[str | None] = mapped_column(String(500))  # HTML belgenin kopyası
+    pdf_yolu: Mapped[str | None] = mapped_column(String(500))  # PDF belgenin kopyası
+    ekler: Mapped[list] = mapped_column(JSON, default=list)
+    resimler: Mapped[list] = mapped_column(JSON, default=list)
+    sayfalar: Mapped[list] = mapped_column(JSON, default=list)
+    kusurlar: Mapped[list] = mapped_column(JSON, default=list)
+
+
+# ESKİ (0023): kayit_okumalari'ndan önceki ayrı saklama. Sadece geriye dönük okuma (cli rapor-belgeleri-oku) PDF
+# kopyasını buradan alır; sonra kaldırılacak.
 class KayitGorseli(Base):
     __tablename__ = "kayit_gorselleri"
 
@@ -218,7 +237,7 @@ class KayitGorseli(Base):
     yukseklik: Mapped[int | None]
 
 
-# Rapora giren PDF belgenin kendisi. Kaynaktaki adres değişse ya da sayfa kalksa da rapora giren belge elde kalır.
+# ESKİ (0023): rapora giren PDF belgenin kendisi (veritabanında). Yenisi arşiv klasöründe (kayit_okumalari.pdf_yolu).
 class KayitBelgesi(Base):
     __tablename__ = "kayit_belgeleri"
 

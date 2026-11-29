@@ -22,7 +22,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mevzuat import arama, kayit_belgesi, ocr, puan, surum
+from mevzuat import arama, kayit_okuma, ocr, puan, surum
 from mevzuat.db import Calisma, KaynakDurumu, Kayit
 from mevzuat.filtre import TUM_DUYURULAR, Konu, eslesmeler, is_kollari, tr_kucuk
 from mevzuat.sources.base import Kaynak, KayitTaslagi
@@ -236,6 +236,11 @@ def _icerik_cek(
         .limit(limit)
     ).all()
     agirlik = arama.kelime_agirliklari(session)
+    # Rapora girecek belge arşivle aynı okunup saklanır (sayfa kopyası, resimler, ekler, görüntüler).
+    from mevzuat.arsiv import Istemci, arsiv_klasoru
+    from mevzuat.icerik import OCR_SAYFA_SINIRI
+    istemci = Istemci(client)
+    kok = arsiv_klasoru()
 
     # Sonuç sayaçları (özette görünür).
     sayac = {"TAMAM": 0, "OCR_ILE_OKUNDU": 0, "OCR_GEREKLI": 0, "HATA": 0}
@@ -253,13 +258,16 @@ def _icerik_cek(
                 kayit.icerik_durumu = "TAMAM"
             # Konuları içerikle puanla, eşiği geçenleri ekle.
             icerikle_puanla(kayit, konular, agirlik)
-            # Rapora girecek PDF'in kopyası ve tablo/görselleri (mailde ve panelde gösterilir). Hata metni bozmaz.
+            # Rapora girecek belge arşivle aynı okunup saklanır (panelde, rapor penceresinde ve mailde gösterilir).
+            # Hata kaydın metnini bozmaz, sadece kopya ve görüntüler olmaz.
             if kayit.ilgili and icerik.belge:
                 try:
                     with session.begin_nested():  # yarım kalırsa sadece bu kısım geri alınır
-                        kayit_belgesi.sakla(session, kayit, icerik.belge, icerik.ocr_sayfalari)
+                        kok.mkdir(parents=True, exist_ok=True)
+                        kayit_okuma.oku_ve_sakla(session, istemci, kayit, icerik.belge, icerik.belge_turu, kok,
+                                                 datetime.now(), icerik.charset, OCR_SAYFA_SINIRI)
                 except Exception:
-                    log.exception("Belgenin kopyası/görselleri saklanamadı: %s", kayit.kaynakca)
+                    log.exception("Belge arşivle aynı okunup saklanamadı: %s", kayit.kaynakca)
         except Exception:
             # İndirilemedi, HATA olarak işaretle, bir sonraki çalışmada tekrar denenir.
             log.exception("İçerik alınamadı: %s", kayit.kaynakca)

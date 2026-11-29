@@ -12,6 +12,9 @@ Bir HTML mevzuat için:
   6. Metin ve görünüm hiçbir yerde yoksa (sayfa boş, resim yok, PDF yok) durum SITEDE_YOK olur.
 PDF mevzuat (CB kararı, genelge) için PDF indirilir ve pdf_okuma ile sayfa sayfa okunur.
 
+Aynı okuma her belge için de kullanılır (belge_oku): günlük taramada rapora giren Resmî Gazete belgesi, kurum sayfası.
+Sayfanın kopyası, resimleri, ekleri ve PDF'in sayfa/tablo görüntüleri arşivle aynı klasöre, aynı biçimde yazılır.
+
 Sürüm kararı (karar 19): karşılaştırma metni (boşluklar normalleştirilmiş) ve dosya özetleri değişmediyse yeni sürüm
 olmaz. Değiştiyse ve sitenin ham kaynağı (kaynak_ozeti) aynıysa sürüm "okuma_duzeltmesi" olur (okuyucu iyileşti,
 mevzuat değişmedi), farklıysa "degisiklik".
@@ -286,13 +289,23 @@ def dosya_isle(session: Session, kok: Path, veri: bytes, ad: str, yol: str, anah
     return kayit
 
 
-def ek_indir(session: Session, ist, href: str, anahtar: str, kok: Path, simdi: datetime, gunluk: Gunluk) -> dict:
+def _sayfaya_gore(href: str, sayfa: str | None) -> list[str]:
+    """Bağlantının bulunduğu sayfaya göre tam adresi (mevzuat.gov.tr dışındaki sayfalar: "20261103-3-1.pdf" gibi göreli
+    ek adı sayfanın kendi klasöründedir). mevzuat.gov.tr'nin kendi kuralı dosya_adaylari'nda."""
+    if not sayfa or _BOZUK_BAGLANTI.search(href) or (urlparse(sayfa).hostname or "").endswith("mevzuat.gov.tr"):
+        return []
+    return _kodlu_bicimleriyle([urljoin(sayfa, href.strip())])
+
+
+def ek_indir(session: Session, ist, href: str, anahtar: str, kok: Path, simdi: datetime, gunluk: Gunluk,
+             sayfa: str | None = None) -> dict:
     """Bir ek bağlantısı. Dönen sözlük sürümün `ekler` listesine girer:
     {ad, href, url, sha256, boyut, yol, bicim, durum (indi/sitede_yok/ulasilamadi/kaynakta_bozuk/ek_degil),
      okuma (tamam/gorunum_yok/hata), denenen [{url, sonuc}], ic [...]}"""
     ad = unquote(href.replace("\\", "/").split("?")[0].split("#")[0].rstrip("/").rsplit("/", 1)[-1]) or href[:100]
     ek: dict = {"ad": ad, "href": href}
     adaylar, bozuk = dosya_adaylari(href)
+    adaylar = list(dict.fromkeys(_sayfaya_gore(href, sayfa) + adaylar))
     veri, url, denenen, sonuc = dosya_indir(ist, adaylar)
     ek["denenen"] = denenen
     if veri is None:
@@ -322,6 +335,7 @@ class Okuma:
     gorunum: str = ""
     okuma: str = "html"
     kaynak_parcalari: list[str] = field(default_factory=list)
+    sayfa_yolu: str | None = None  # HTML belgenin alındığı andaki kopyası (belge_oku)
     pdf_yolu: str | None = None
     site_pdf_yolu: str | None = None
     site_pdf_turu: str | None = None
@@ -334,11 +348,13 @@ class Okuma:
     sitede_yok: str | None = None  # dolu ise mevzuat sitede yok, nedeni
 
 
-def _pdf_ile_oku(kok: Path, anahtar: str, veri: bytes, ad: str, sonuc: Okuma, gunluk: Gunluk) -> None:
+def _pdf_ile_oku(kok: Path, anahtar: str, veri: bytes, ad: str, sonuc: Okuma, gunluk: Gunluk,
+                 en_fazla_ocr: int | None = None) -> None:
     sonuc.pdf_yolu = dosya_yaz(kok, "pdf", anahtar, ad, veri)
     bas = time.monotonic()
     ozet = sha(veri)
-    p = pdf_okuma.pdf_oku(kok / sonuc.pdf_yolu, kok, f"goruntu/{ozet[:16]}", pdf_okuma.ocr_onbellek_yolu(kok, ozet))
+    p = pdf_okuma.pdf_oku(kok / sonuc.pdf_yolu, kok, f"goruntu/{ozet[:16]}", pdf_okuma.ocr_onbellek_yolu(kok, ozet),
+                          en_fazla_ocr=en_fazla_ocr)
     gunluk.adim("pdf_oku", bas, sayfa=p.sayfa_sayisi, okuma=p.okuma,
                 yontemler={y: sum(1 for s in p.sayfalar if s["yontem"] == y) for y in {s["yontem"] for s in p.sayfalar}},
                 tablo_yapi=sum(s["tablo_yapi"] for s in p.sayfalar), tablo_goruntu=sum(s["tablo_goruntu"] for s in p.sayfalar))
@@ -362,10 +378,13 @@ def _site_pdf_baglantilari(sayfa_html: str) -> tuple[str | None, str | None]:
 
 @dataclass
 class _Cekim:
-    """Bir HTML mevzuatın çekimi boyunca adımların paylaştığı bağlam."""
+    """Bir HTML belgenin (mevzuat ya da günlük taramadaki belge) çekimi boyunca adımların paylaştığı bağlam.
+    `anahtar` dosyaların klasörü, `url` belgenin adresi, `sayfa` okunan HTML'in adresi (göreli bağlantılar için)."""
     session: Session
     ist: object
-    m: ArsivMevzuat
+    anahtar: str
+    url: str
+    sayfa: str
     kok: Path
     simdi: datetime
     gunluk: Gunluk
@@ -393,15 +412,16 @@ def _resimleri_isle(c: _Cekim, h: html_okuma.HtmlSonucu) -> tuple[str, str, dict
     gorunum, yazilar = h.gorunum, {}
     for i, src in enumerate(h.resimler):
         kayit = {"src": src}
-        veri, url, denenen, durum = dosya_indir(c.ist, dosya_adaylari(src)[0])
+        veri, url, denenen, durum = dosya_indir(
+            c.ist, list(dict.fromkeys(_sayfaya_gore(src, c.sayfa) + dosya_adaylari(src)[0])))
         if veri is None:
             kayit.update(durum=durum, denenen=denenen)
             c.gunluk.uyari(f"resim inmedi: {src}")
         else:
             ad = src.replace("\\", "/").rsplit("/", 1)[-1]
-            yol = dosya_yaz(c.kok, "resim", c.m.anahtar, ad, veri)
+            yol = dosya_yaz(c.kok, "resim", c.anahtar, ad, veri)
             bas = time.monotonic()
-            dosya = dosya_isle(c.session, c.kok, veri, ad, yol, c.m.anahtar, c.simdi)
+            dosya = dosya_isle(c.session, c.kok, veri, ad, yol, c.anahtar, c.simdi)
             c.gunluk.adim("resim_oku", bas, ad=ad, bicim=dosya.bicim)
             kayit.update(url=url, sha256=dosya.sha256, boyut=len(veri), yol=yol, durum="indi",
                          ocr="metin" if dosya.metin else "gorsel")
@@ -428,7 +448,7 @@ def _ekleri_isle(c: _Cekim, baglantilar: list[tuple[str, str]]) -> None:
     if supheli:
         c.gunluk.uyari(f"ek sayılmayan 'tıklayınız' bağlantıları: {supheli[:5]}")
     for href in hrefler:
-        ek = ek_indir(c.session, c.ist, href, c.m.anahtar, c.kok, c.simdi, c.gunluk)
+        ek = ek_indir(c.session, c.ist, href, c.anahtar, c.kok, c.simdi, c.gunluk, c.sayfa)
         if ek.get("durum") == "ek_degil":
             continue
         c.sonuc.ekler.append(ek)
@@ -451,7 +471,7 @@ def _site_pdfini_al(c: _Cekim, sayfa_bos: bool) -> bool:
     Sadece sitenin ürettiği PDF varsa adresi saklanır, yeni sürüm olunca indirilir (surum_kaydet)."""
     bas = time.monotonic()
     try:
-        sayfa = c.ist.get(c.m.url)
+        sayfa = c.ist.get(c.url)
         asil, uretilen = _site_pdf_baglantilari(sayfa.text if sayfa.status_code == 200 else "")
     except httpx.HTTPError as e:
         asil = uretilen = None
@@ -460,11 +480,11 @@ def _site_pdfini_al(c: _Cekim, sayfa_bos: bool) -> bool:
     if asil:
         veri, _, _, durum = dosya_indir(c.ist, [asil])
         if veri is not None and veri[:5] == b"%PDF-":
-            c.sonuc.site_pdf_yolu = dosya_yaz(c.kok, "pdf", c.m.anahtar, "site.pdf", veri)
+            c.sonuc.site_pdf_yolu = dosya_yaz(c.kok, "pdf", c.anahtar, "site.pdf", veri)
             c.sonuc.site_pdf_turu = "asil"
             c.sonuc.kaynak_parcalari.append(sha(veri))
             if sayfa_bos:
-                _pdf_ile_oku(c.kok, c.m.anahtar, veri, "site.pdf", c.sonuc, c.gunluk)
+                _pdf_ile_oku(c.kok, c.anahtar, veri, "site.pdf", c.sonuc, c.gunluk)
                 okundu = True
         else:
             c.gunluk.uyari(f"sayfadaki PDF inmedi: {asil} ({durum})")
@@ -492,7 +512,7 @@ def _sonucu_degerlendir(s: Okuma, yazi: str, resim_yazisi_var: bool) -> None:
 
 def html_mevzuat_oku(session: Session, ist, m: ArsivMevzuat, iframe: str, kok: Path, simdi: datetime,
                      gunluk: Gunluk) -> Okuma:
-    c = _Cekim(session, ist, m, kok, simdi, gunluk)
+    c = _Cekim(session, ist, m.anahtar, m.url, iframe, kok, simdi, gunluk)
     h = _sayfayi_al(c, iframe)
     metin, gorunum, resim_yazilari = _resimleri_isle(c, h)
     yazi = _RESIM_ISARETI.sub("", h.metin).strip()  # sayfanın kendi yazısı (resimler hariç)
@@ -504,6 +524,35 @@ def html_mevzuat_oku(session: Session, ist, m: ArsivMevzuat, iframe: str, kok: P
     sayfa_bos = len(yazi) < EN_AZ_METIN and not resim_yazilari and c.sonuc.okuma != "html+ek"
     if not _site_pdfini_al(c, sayfa_bos):
         c.sonuc.metin, c.sonuc.gorunum = metin, gorunum
+    _sonucu_degerlendir(c.sonuc, yazi, bool(resim_yazilari))
+    return c.sonuc
+
+
+def belge_oku(session: Session, ist, veri: bytes, content_type: str, url: str, anahtar: str, kok: Path,
+              simdi: datetime, gunluk: Gunluk | None = None, charset: str | None = None,
+              en_fazla_ocr: int | None = None) -> Okuma:
+    """Herhangi bir belgeyi arşivle aynı okur ve saklar: PDF ise pdf_okuma (sayfa sayfa, OCR, tablolar, okunamayan
+    bölgeler); HTML ise html_okuma, gövde resimleri ve ekler (göreli bağlantılar sayfanın adresine göre). Sayfa
+    yazısı kısa ve asıl içerik ekteyse ekin metni metne katılır. Dosyalar kok altında `anahtar` klasörlerine yazılır."""
+    from mevzuat.icerik import html_coz
+
+    gunluk = gunluk or Gunluk(None)
+    if "pdf" in content_type.lower() or veri[:5] == b"%PDF-":
+        sonuc = Okuma()
+        _pdf_ile_oku(kok, anahtar, veri, "belge.pdf", sonuc, gunluk, en_fazla_ocr)
+        sonuc.site_pdf_yolu, sonuc.site_pdf_turu = sonuc.pdf_yolu, "asil"
+        return sonuc
+    c = _Cekim(session, ist, anahtar, url, url, kok, simdi, gunluk)
+    c.sonuc.sayfa_yolu = dosya_yaz(kok, "sayfa", anahtar, "sayfa.html", veri)
+    c.sonuc.kaynak_parcalari.append(sha(veri))
+    h = html_okuma.html_oku(html_coz(veri, charset))
+    metin, gorunum, resim_yazilari = _resimleri_isle(c, h)
+    yazi = _RESIM_ISARETI.sub("", h.metin).strip()
+    c.sonuc.okuma = "html+resim" if resim_yazilari and len(yazi) < KISA_METIN else "html"
+    _ekleri_isle(c, h.baglantilar)
+    if len(yazi) < KISA_METIN and not resim_yazilari:
+        metin = _ek_metnini_kat(c, metin)
+    c.sonuc.metin, c.sonuc.gorunum = metin, gorunum
     _sonucu_degerlendir(c.sonuc, yazi, bool(resim_yazilari))
     return c.sonuc
 

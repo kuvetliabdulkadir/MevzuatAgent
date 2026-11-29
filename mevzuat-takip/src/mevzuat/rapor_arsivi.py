@@ -13,7 +13,6 @@ arşivden çıkarmaz (ret başka nedenle de olabilir; içindeki mevzuat yine mev
 Değişiklik metni ("X Yönetmeliğinde Değişiklik Yapılmasına Dair Yönetmelik") başlığından arşivdeki X'e bağlanır.
 """
 
-import html as html_lib
 import re
 import time
 from datetime import date, datetime
@@ -21,7 +20,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
-from mevzuat.db import ArsivMevzuat, ArsivSurumu, Kayit, KayitBelgesi, KayitGorseli
+from mevzuat.db import ArsivMevzuat, ArsivSurumu, Kayit, KayitOkumasi
 from mevzuat.filtre import tr_kucuk
 from mevzuat import turkce_ek
 
@@ -210,11 +209,11 @@ def liste_satirlari(session: Session, ara: str = "", tur: str = "", konu: str = 
 
 
 def metni(k: Kayit) -> str:
-    """Gösterilen ve aranan metin: okunamayan satırlar ayıklanmış, kırık satırlar paragraflara birleştirilmiş."""
-    from mevzuat.metin_duzen import okunamayanlari_ayikla, paragraflari_birlestir
+    """Aranan ve (okuma yoksa) gösterilen metin: okunamayan OCR satırları ayıklanmış, adresler silinmiş."""
+    from mevzuat.metin_duzen import okunamayanlari_ayikla
     from mevzuat.rapor import linksiz
-    ham = okunamayanlari_ayikla((k.icerik or "").replace("\r\n", "\n"), ocr=k.icerik_durumu == "OCR_ILE_OKUNDU")
-    return paragraflari_birlestir(linksiz(ham))
+    return linksiz(okunamayanlari_ayikla((k.icerik or "").replace("\r\n", "\n"),
+                                         ocr=k.icerik_durumu == "OCR_ILE_OKUNDU"))
 
 
 def arama_sonuclari(session: Session, terimler: list[str], tur: str = "", konu: str = "") -> dict[str, dict]:
@@ -250,12 +249,11 @@ def _kayit(session: Session, anahtar_: str) -> Kayit | None:
     return k if k is not None and k.rapor_id is not None else None
 
 
-def _okuma(k: Kayit, belge_var: bool) -> str:
+def _okuma(k: Kayit) -> str:
+    """Okuması saklanmamış (eski) kayıt için okuma biçimi."""
     if k.icerik_durumu == "OCR_ILE_OKUNDU":
         return "ocr"
-    if k.icerik_durumu in ("OCR_GEREKLI", "HATA"):
-        return "ocr_gerekli" if belge_var else "okunamadi"
-    return "pdf_metin" if belge_var else "html"
+    return "okunamadi" if k.icerik_durumu in ("OCR_GEREKLI", "HATA") else "html"
 
 
 def _kanit(k: Kayit, kelime: str) -> dict:
@@ -270,59 +268,61 @@ def _kanit(k: Kayit, kelime: str) -> dict:
 
 
 def detay(session: Session, anahtar_: str) -> dict | None:
-    """arsiv.detay biçimi: tek sürüm (v1, belgenin alındığı an)."""
+    """arsiv.detay biçimi: tek sürüm (v1, belgenin alındığı an). Okuma saklıysa (kayit_okuma) arşiv sürümünün bütün
+    bilgileri: okuma biçimi, sayfalar, resimler, ekler, belgenin kopyası."""
+    from mevzuat.arsiv import _ek_json
     k = _kayit(session, anahtar_)
     if k is None:
         return None
-    belge_var = session.get(KayitBelgesi, k.id) is not None
-    gorsel_sayisi = len(list(session.scalars(select(KayitGorseli.id).where(KayitGorseli.kayit_id == k.id))))
+    ko = session.get(KayitOkumasi, k.id)
     metin = metni(k)
-    surum = {"surum_no": 1, "cekildi": k.ilk_gorulme.isoformat(timespec="seconds"), "okuma": _okuma(k, belge_var),
-             "uzunluk": len(metin), "surum_turu": "ilk", "kalite": "temiz", "kalite_notlari": [], "okuyucu_surumu": 2,
-             "pdf": belge_var, "site_pdf": belge_var, "site_pdf_turu": "asil" if belge_var else None,
-             "gorunum_var": True, "sayfa_sayisi": 0, "sayfa_yontemleri": {}, "resim_sayisi": gorsel_sayisi,
-             "ekler": [], "rg_yeni": []}
+    sayfalar = (ko.sayfalar if ko else None) or []
+    surum = {"surum_no": 1, "cekildi": (ko.okundu if ko else k.ilk_gorulme).isoformat(timespec="seconds"),
+             "okuma": ko.okuma if ko else _okuma(k), "uzunluk": len(metin), "surum_turu": "ilk",
+             "kalite": "kusurlu" if ko and ko.kusurlar else "temiz",
+             "kalite_notlari": (ko.kusurlar if ko else None) or [], "okuyucu_surumu": ko.okuyucu_surumu if ko else 1,
+             "pdf": bool(ko and ko.pdf_yolu), "site_pdf": bool(ko and ko.pdf_yolu),
+             "site_pdf_turu": "asil" if ko and ko.pdf_yolu else None, "sayfa_kopyasi": bool(ko and ko.sayfa_yolu),
+             "gorunum_var": True, "sayfa_sayisi": len(sayfalar),
+             "sayfa_yontemleri": {y: sum(1 for p in sayfalar if p.get("yontem") == y)
+                                  for y in {p.get("yontem") for p in sayfalar}},
+             "resim_sayisi": len((ko.resimler if ko else None) or []),
+             "ekler": [_ek_json(session, e) for e in ((ko.ekler if ko else None) or [])], "rg_yeni": []}
     konular = [{"konu": konu, "kanit": [_kanit(k, x) for x in kelimeler if not x.startswith("(")]}
                for konu, kelimeler in (k.eslesmeler or {}).items()]
     return {**kunye(session, k), "surumler": [surum], "konular": konular, "rg_degisiklikleri": []}
 
 
-def _gorsel_html(g: KayitGorseli, adres: str) -> str:
-    from mevzuat.rapor import tablo_hucreleri
-    aciklama = html_lib.escape(g.aciklama or "", quote=False)
-    if g.tablo and (satirlar := tablo_hucreleri(g.tablo)[0]):
-        govde = "".join("<tr>" + "".join(f"<td>{html_lib.escape(h, quote=False)}</td>" for h in s) + "</tr>"
-                        for s in satirlar)
-        return f'<div class="tablo"><table>{govde}</table></div>'
-    if g.png:
-        return (f'<figure class="resim"><img src="{adres}/{g.id}" alt="{html_lib.escape(g.aciklama or "Görsel")}" '
-                f'loading="lazy">{f"<figcaption>{aciklama}</figcaption>" if aciklama else ""}</figure>')
-    return ""
-
-
-def gorunum(session: Session, anahtar_: str, gorsel_adresi: str) -> dict | None:
-    """arsiv.gorunum biçimi: metin arşivdeki gibi (madde, fıkra, bent biçimleri), sonunda belgedeki tablo ve görseller."""
+def gorunum(session: Session, anahtar_: str, taban: str) -> dict | None:
+    """arsiv.gorunum biçimi: saklanan okumanın görünümü (arşivdeki gibi: tablolar, resimler, sayfa ve tablo
+    görüntüleri). Okuma saklanmamışsa metinden kurulur."""
+    from mevzuat.arsiv import gorunum_adresleri
     from mevzuat.html_okuma import duz_metinden_gorunum
     k = _kayit(session, anahtar_)
     if k is None:
         return None
-    html = duz_metinden_gorunum(metni(k))
-    gorseller = list(session.scalars(select(KayitGorseli).where(KayitGorseli.kayit_id == k.id).order_by(KayitGorseli.sira)))
-    if gorseller:
-        html += '\n<p class="baslik orta"><b>BELGEDEKİ TABLO VE GÖRSELLER</b></p>\n'
-        html += "\n".join(_gorsel_html(g, gorsel_adresi) for g in gorseller)
-    return {"anahtar": anahtar_, "surum_no": 1, "okuma": _okuma(k, session.get(KayitBelgesi, k.id) is not None),
-            "gorunum": html, "sayfalar": []}
+    ko = session.get(KayitOkumasi, k.id)
+    html = ko.gorunum if ko and ko.gorunum else duz_metinden_gorunum(metni(k))
+    return {"anahtar": anahtar_, "surum_no": 1, "okuma": ko.okuma if ko else _okuma(k),
+            "gorunum": gorunum_adresleri(html, taban), "sayfalar": (ko.sayfalar if ko else None) or []}
 
 
 def metin_json(session: Session, anahtar_: str) -> dict | None:
     k = _kayit(session, anahtar_)
     if k is None:
         return None
+    ko = session.get(KayitOkumasi, k.id)
     return {"anahtar": anahtar_, "surum_no": 1, "cekildi": k.ilk_gorulme.isoformat(timespec="seconds"),
-            "okuma": _okuma(k, session.get(KayitBelgesi, k.id) is not None), "metin": metni(k)}
+            "okuma": ko.okuma if ko else _okuma(k), "metin": metni(k)}
 
 
-def pdf(session: Session, anahtar_: str) -> KayitBelgesi | None:
+def dosya(session: Session, anahtar_: str, tur: str = "pdf", kok=None):
+    """Belgenin saklanan kopyası: (tam yol, indirme adı, biçim) ya da None. `tur` "pdf" ya da "sayfa" (HTML kopyası)."""
+    from mevzuat.arsiv import _guvenli_yol
     k = _kayit(session, anahtar_)
-    return session.get(KayitBelgesi, k.id) if k is not None else None
+    ko = session.get(KayitOkumasi, k.id) if k is not None else None
+    yol = (ko.sayfa_yolu if tur == "sayfa" else ko.pdf_yolu) if ko is not None else None
+    tam = _guvenli_yol(kok, yol) if yol else None
+    if tam is None:
+        return None
+    return tam, f"{anahtar_}.{'html' if tur == 'sayfa' else 'pdf'}", "html" if tur == "sayfa" else "pdf"

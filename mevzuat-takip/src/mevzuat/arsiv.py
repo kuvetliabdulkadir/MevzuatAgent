@@ -943,7 +943,7 @@ def gorunum_adresleri(gorunum: str, taban: str) -> str:
 # Bir sürümün panelde gösterilecek hali. Eski okuyucunun sürümlerinde görünüm yoksa düz metinden kurulur.
 def gorunum(session: Session, anahtar: str, surum_no: int | None, taban: str) -> dict | None:
     if anahtar.startswith(rapor_arsivi.ONEK):
-        return rapor_arsivi.gorunum(session, anahtar, taban.removesuffix("/arsiv") + "/kayit-gorseli")
+        return rapor_arsivi.gorunum(session, anahtar, taban)
     s = _surum(session, anahtar, surum_no)
     if s is None:
         return None

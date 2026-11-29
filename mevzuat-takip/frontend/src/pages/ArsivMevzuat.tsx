@@ -278,7 +278,15 @@ const OrijinalSekmesi: React.FC<{ detay: ArsivDetayi; surum: ArsivSurumu }> = ({
       {surum.site_pdf ? (
         <iframe title="Orijinal PDF" src={pdf} className="w-full flex-1 min-h-[70vh] border border-paper-300 rounded-lg" />
       ) : (
-        <p className="text-stone-600">Bu sürümün PDF'i yok. Orijinal metin sitedeki sayfasındadır; arşivdeki "Metin" görünümü o sayfadan alındı.</p>
+        <div className="space-y-2 text-stone-600">
+          <p>Bu sürümün PDF'i yok. Orijinal metin sitedeki sayfasındadır; arşivdeki "Metin" görünümü o sayfadan alındı.</p>
+          {surum.sayfa_kopyasi && (
+            <a href={`${TABAN}/mevzuat/${encodeURIComponent(detay.anahtar)}/pdf?tur=sayfa&indir=1`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-paper-300 font-semibold hover:bg-paper-100">
+              <Download className="w-3.5 h-3.5" /> Sayfanın alındığı andaki kopyası
+            </a>
+          )}
+        </div>
       )}
     </div>
   );

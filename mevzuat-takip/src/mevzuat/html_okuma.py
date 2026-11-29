@@ -188,19 +188,51 @@ def _hucre_oku(hucre, k: _Kurucu) -> tuple[str, str, str, str]:
     return hucre.tag, oz, gorunum, metin
 
 
+_KAPSAYICI_YAZI = 300  # tek hücreli satırın kapsayıcı sayılması için en az yazı (birden çok paragrafla)
+
+
+def _kapsayici_hucre(hucreler: list) -> bool:
+    """Sayfa düzeni için kullanılan tek hücreli satır: içinde başka tablo var ya da birden çok paragraf ve uzun yazı.
+    Resmî Gazete'nin HTML sayfalarında belgenin tamamı böyle bir hücrededir; tablo değil, belgenin kendisidir."""
+    if len(hucreler) != 1:
+        return False
+    hucre = hucreler[0]
+    if hucre.css_first("table") is not None:
+        return True
+    bloklar = sum(1 for d in hucre.iter() if d.tag in _BLOK)
+    return bloklar >= 2 and len(hucre.text() or "") >= _KAPSAYICI_YAZI
+
+
 def _tablo(tablo, k: _Kurucu) -> None:
-    """Tabloyu yapısıyla görünüme, satır satır ("hücre | hücre") metne yazar. İç içe tablo hücrenin metnine katılır."""
-    satirlar = [hucreler for tr in _kendi_satirlari(tablo)
-                if (hucreler := [_hucre_oku(h, k) for h in tr.iter() if h.tag in ("td", "th")])]
-    if not satirlar:
-        return
-    k.tablo_sayisi += 1
-    govde = "".join("<tr>" + "".join(f"<{e}{oz}>{g}</{e}>" for e, oz, g, _ in s) + "</tr>" for s in satirlar)
-    k.gorunum.append(f'<div class="tablo"><table>{govde}</table></div>')
-    for s in satirlar:
-        satir = " | ".join(m for _, _, _, m in s if m)
-        if satir.strip(" |"):
-            k.metin.append(satir)
+    """Tabloyu yapısıyla görünüme, satır satır ("hücre | hücre") metne yazar. İç içe tablo hücrenin metnine katılır.
+    Kapsayıcı satır (sayfa düzeni, _kapsayici_hucre) tablo olmaz: içi normal metin gibi okunur, tablonun öncesi ve
+    sonrası ayrı tablolar olur."""
+    bekleyen: list = []
+
+    def yaz() -> None:
+        satirlar = [hucreler for tr in bekleyen
+                    if (hucreler := [_hucre_oku(h, k) for h in tr.iter() if h.tag in ("td", "th")])]
+        bekleyen.clear()
+        if not satirlar:
+            return
+        k.tablo_sayisi += 1
+        govde = "".join("<tr>" + "".join(f"<{e}{oz}>{g}</{e}>" for e, oz, g, _ in s) + "</tr>" for s in satirlar)
+        k.gorunum.append(f'<div class="tablo"><table>{govde}</table></div>')
+        for s in satirlar:
+            satir = " | ".join(m for _, _, _, m in s if m)
+            if satir.strip(" |"):
+                k.metin.append(satir)
+
+    for tr in _kendi_satirlari(tablo):
+        hucreler = [h for h in tr.iter() if h.tag in ("td", "th")]
+        if _kapsayici_hucre(hucreler):
+            yaz()
+            k.bosalt()
+            _satir_ici(hucreler[0], k)
+            k.bosalt()
+        else:
+            bekleyen.append(tr)
+    yaz()
 
 
 def html_oku(html: str) -> HtmlSonucu:
