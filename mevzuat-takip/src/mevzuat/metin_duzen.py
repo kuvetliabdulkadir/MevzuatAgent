@@ -109,6 +109,40 @@ def bozuk_satir_mi(satir: str) -> bool:
     return tuhaf >= 3 and tuhaf / len(dolu) >= 0.06
 
 
+# Taranmış grafik ve çizgisiz tablonun OCR'ı: "200 Wi. dik YEm pi", "2003 34 5 652 z 4229 $ s 9915". Tuhaf işaret
+# yığını yok (bozuk_satir_mi yakalamaz), ama harfli parçaların çoğu anlamsız kısa parça.
+_AYRAC = set("|-–—*:;.,/()[]")
+_KISA_KELIME = frozenset({"ve", "ile", "bu", "da", "de", "ki", "mi", "ya", "o", "bir", "her", "şu", "az", "en", "ek",
+                          "il", "no", "vb", "yıl", "ay", "gün", "km", "kg", "tl", "adet"})
+ANLAMSIZ_SATIR_ESIGI = 3  # sayfada bu kadar anlamsız satır varsa sayfa görüntüyle gösterilir (2026-11-29 ölçümü)
+
+
+def _cop_parca(w: str) -> bool:
+    if any(c.isdigit() for c in w):
+        return False  # sayı, kod, koordinat (2022A02-183055, 0S.2037/2, G19)
+    c = w.strip(".,;:()\"'“”’|")
+    if not c:
+        return True  # sadece işaret («, $, <<); ayraçlar zaten ayıklandı
+    if not c.isalpha():
+        return len(c) <= 3
+    if c.isupper():
+        return len(c) == 1 and c not in "IVX"  # kısaltma (CAS, RN, BİT) anlamsız değil, tek harf anlamsız
+    return len(c) <= 3 and kucuk(c) not in _KISA_KELIME and not sozlukte_mi(c)
+
+
+def anlamsiz_satir_mi(satir: str) -> bool:
+    """Satırdaki harfli parçaların en az yarısı anlamsız kısa parça ya da işaret, en az iki tane. Rakamlı parçalar
+    (sayı, kod) ve büyük harfli kısaltmalar anlamsız sayılmaz; ölçümde kod/koordinat listeleri yanlış alarm vermedi."""
+    parcalar = [w for w in satir.split() if not all(c in _AYRAC for c in w)]
+    harfli = [w for w in parcalar if not any(c.isdigit() for c in w)]
+    cop = sum(_cop_parca(w) for w in parcalar)
+    return cop >= 2 and bool(harfli) and cop / len(harfli) >= 0.5
+
+
+def anlamsiz_satir_sayisi(metin: str) -> int:
+    return sum(1 for s in metin.splitlines() if anlamsiz_satir_mi(s))
+
+
 # "..,....,..,.,.," gibi virgül-nokta yığını (taranmış tablodaki noktalı çizgi) silinir; sadece noktadan oluşan
 # içindekiler çizgisi ("Madde 1 ........ 3") kalır.
 def noktalama_yiginsiz(satir: str) -> str:

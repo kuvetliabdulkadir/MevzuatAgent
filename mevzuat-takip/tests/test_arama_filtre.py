@@ -198,6 +198,10 @@ def test_zamanlayici_konu_degisince_filtreyi_baslatir(engine):
     z.filtre_surec.returncode = 0
     with Session(engine) as s:
         from mevzuat.tanimlar import konulari_oku
+        from mevzuat import gorunum_onarimi
+        from mevzuat.arsiv import arsiv_klasoru
+        # Başlatılan iş (arsiv-filtre) eski görünümleri bir kez onarır, dizini kurar, filtreler.
+        gorunum_onarimi.onar(s, arsiv_klasoru())
         arama.dizini_kur(s)
         arama.tum_arsivi_filtrele(s, konulari_oku(s))
     simdi[0] += timedelta(minutes=10)

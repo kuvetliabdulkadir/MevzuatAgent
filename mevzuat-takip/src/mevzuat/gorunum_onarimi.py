@@ -1,0 +1,132 @@
+"""Eski okumaların görünümünü yeni sayfa kurallarına getirir. Kaynaktan bağımsız; siteye istek ve OCR yok.
+
+Arşiv (arsiv_surumleri) ve rapora giren belgeler (kayit_okumalari) okunduktan sonra pdf_okuma.ocr_sinifi'ne kural
+eklenince eski okumalar eski görünümle kalır. Burada saklı görünümdeki OCR sayfaları yeni kuralla yeniden sınıflanır:
+çizgisiz tablo ya da grafik sayfası (metin_duzen.anlamsiz_satir_sayisi) panelde sayfa görüntüsü olur, OCR yazısı
+altında açılır kalır (yeni okumayla aynı düzen). Sayfa görüntüsü saklı PDF'ten çizilir.
+
+Metin, sürüm ve arama dizini DEĞİŞMEZ: yeni sürüm ya da sahte "değişti" kaydı oluşmaz, sadece görünüm ve sayfa bilgisi.
+İş bir kez yapılır (sistem_ayarlari'nda sürüm); zamanlayıcı kurulumdan sonra kendiliğinden başlatır (arsiv-filtre).
+"""
+
+import logging
+import re
+from pathlib import Path
+
+import pypdfium2
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from mevzuat import metin_duzen as md, pdf_okuma
+from mevzuat.arsiv_cekim import sha
+from mevzuat.db import ArsivSurumu, KayitOkumasi
+
+log = logging.getLogger(__name__)
+
+AYAR_ANAHTARI = "gorunum_onarimi"
+# Kural değişirse artırılır, onarım bir kez daha çalışır.
+SURUM = 1
+
+_BOLUM = re.compile(r'<section class="sayfa" data-sayfa="(\d+)">(.*?)</section>', re.DOTALL)
+_SAYFA_NO = re.compile(r'^<p class="sayfa-no">[^<]*</p>')
+
+
+def gerekli_mi(session: Session) -> bool:
+    from mevzuat.db import SistemAyari
+
+    ayar = session.get(SistemAyari, AYAR_ANAHTARI)
+    return ayar is None or (ayar.deger or {}).get("surum") != SURUM
+
+
+def _isaretle(session: Session, sayac: dict) -> None:
+    from datetime import datetime
+
+    from mevzuat.db import SistemAyari
+
+    simdi = datetime.now()
+    deger = {"surum": SURUM, "yapildi": simdi.isoformat(timespec="seconds"), **sayac}
+    ayar = session.get(SistemAyari, AYAR_ANAHTARI)
+    if ayar is None:
+        session.add(SistemAyari(anahtar=AYAR_ANAHTARI, deger=deger, surum=1, guncelleme=simdi))
+    else:
+        ayar.deger, ayar.surum, ayar.guncelleme = deger, ayar.surum + 1, simdi
+
+
+def _satirlar(ic_html: str) -> str:
+    """Bölümdeki görünür yazı, satır satır (düz metin görünümünde her paragraf bir satır)."""
+    agac = HTMLParser(f"<div>{ic_html}</div>")
+    return "\n".join(d.text(separator=" ").strip() for d in agac.css("p, li, h1, h2, h3, h4, td")
+                     if d.attributes.get("class") != "sayfa-no")
+
+
+def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Path) -> tuple[str, list[dict], int]:
+    """Düz OCR sayfalarından anlamsız satırlı olanları sayfa görüntüsüne çevirir. (görünüm, sayfalar, çevrilen)."""
+    bilgi = {int(s.get("no") or 0): s for s in sayfalar}
+    adaylar = {}
+    for m in _BOLUM.finditer(gorunum):
+        no = int(m.group(1))
+        s = bilgi.get(no)
+        if s is None or s.get("yontem") != "ocr" or s.get("goruntu") or s.get("bolge_goruntu"):
+            continue
+        if md.anlamsiz_satir_sayisi(_satirlar(m.group(2))) >= md.ANLAMSIZ_SATIR_ESIGI:
+            adaylar[no] = m
+    if not adaylar or pdf is None or not pdf.exists():
+        return gorunum, sayfalar, 0
+    klasor = f"goruntu/{sha(pdf.read_bytes())[:16]}"
+    yeni_sayfalar = [dict(s) for s in sayfalar]
+    yeni_bilgi = {int(s.get("no") or 0): s for s in yeni_sayfalar}
+    parcalar, son = [], 0
+    belge = pypdfium2.PdfDocument(str(pdf))
+    try:
+        for no, m in sorted(adaylar.items()):
+            yol = f"{klasor}/s{no}.png"
+            if not (kok / yol).exists():
+                pdf_okuma._render(belge, no - 1, kok / yol, pdf_okuma.GORUNTU_DPI)
+            ic = m.group(2)
+            bas = _SAYFA_NO.match(ic)
+            sayfa_no = bas.group(0) if bas else f'<p class="sayfa-no">s. {no}</p>'
+            yazi = ic[bas.end():] if bas else ic
+            yeni_ic = (sayfa_no + pdf_okuma._goruntu_html(yol, f"s. {no}")
+                       + '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>' + yazi + "</details>")
+            parcalar += [gorunum[son:m.start(2)], yeni_ic]
+            son = m.end(2)
+            s = yeni_bilgi[no]
+            s["yontem"], s["goruntu"] = "ocr_goruntu", yol
+            s["uyari"] = list(s.get("uyari") or []) + [pdf_okuma.ANLAMSIZ_UYARISI]
+    finally:
+        belge.close()
+    parcalar.append(gorunum[son:])
+    return "".join(parcalar), yeni_sayfalar, len(adaylar)
+
+
+def _ocr_sayfasi_var(sayfalar) -> bool:
+    return any(s.get("yontem") == "ocr" for s in (sayfalar or []))
+
+
+def onar(session: Session, kok: Path, ilerle=lambda i, t: None) -> dict:
+    """Arşiv sürümleri ve rapor okumaları. Her belge ayrı kaydedilir; yarıda kalırsa kalan sonraki sefere kalır."""
+    sayac = {"belge": 0, "sayfa": 0, "pdf_yok": 0}
+    for model, kimlik in ((ArsivSurumu, ArsivSurumu.id), (KayitOkumasi, KayitOkumasi.kayit_id)):
+        satirlar = session.execute(select(kimlik, model.sayfalar).where(model.pdf_yolu.is_not(None))).all()
+        hedef = [k for k, sayfalar in satirlar if _ocr_sayfasi_var(sayfalar)]
+        for n, k in enumerate(hedef, start=1):
+            kayit = session.get(model, k)
+            try:
+                gorunum, sayfalar, cevrilen = gorunumu_onar(kayit.gorunum or "", kayit.sayfalar or [],
+                                                            kok / kayit.pdf_yolu, kok)
+            except Exception:
+                log.exception("Görünüm onarılamadı: %s %s", model.__tablename__, k)
+                continue
+            if cevrilen:
+                kayit.gorunum, kayit.sayfalar = gorunum, sayfalar
+                sayac["belge"] += 1
+                sayac["sayfa"] += cevrilen
+                session.commit()
+            elif not (kok / kayit.pdf_yolu).exists():
+                sayac["pdf_yok"] += 1
+            session.expunge(kayit)
+            ilerle(n, len(hedef))
+    _isaretle(session, sayac)
+    session.commit()
+    return sayac

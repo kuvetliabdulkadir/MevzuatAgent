@@ -319,3 +319,97 @@ def test_servis_govdesi_arsivle_ayni_okunur(engine, tmp_path):
         ko = kayit_okuma.oku_ve_sakla(s, _Istemci({}), k, ic.belge, ic.belge_turu, tmp_path / "arsiv",
                                       datetime(2026, 11, 29), ic.charset)
         assert "Kurumlar vergisi" in k.icerik and [p["tur"] for p in kayit_okuma.parcalar(ko)] == ["tablo"]
+
+
+# --- taranmış grafik ve çizgisiz tablo: anlamsız satırlı OCR sayfası görüntüyle ---------------------------------
+
+GRAFIK_TABLO = """GRAFİK I: 7- TCMB Net Fonlaması (Milyar TL) ve Faiz Oranları (Yüzde)
+800 60
+600 Dr — e — a, Para,
+200 Wi. dik YEm pi
+0 ey El Hel EE
+-600 NE ; a İ: : 20
+TABLO I: 22- TCMB Net Döviz Alımları (Milyon Dolar)
+2002 25 795 e 16 12 s 824
+2003 34 5 652 z 4229 $ s 9915
+2022 17 623 # ş # # 17971 -348
+Kaynak: TCMB İstatistikleri, Piyasa Verileri, Aylık Döviz Alım Satım Tutarları"""
+
+
+@pytest.mark.parametrize("satir", ["600 Dr — e — a, Para,", "2003 34 5 652 z 4229 $ s 9915", "A m m m ——",
+                                   "e a a İn İm e e İİ", "0 ey El Hel EE"])
+def test_anlamsiz_satir(satir):
+    from mevzuat import metin_duzen as md
+    assert md.anlamsiz_satir_mi(satir)
+
+
+@pytest.mark.parametrize("satir", [
+    "2022A02-183055 Muhtelif İşler 8İl BİT, Etüt-Proje, Müşavirlik, Makine- 2022-2022 14.080.000 14.080.000",
+    "A30/1 401859.52 4456810.12 |A30/2 401865.52 4456809.93",
+    "2914.50.00 85 * 4,4'-dihidroksibenzofenon (CAS RN 611-99-4). o 31.12.2021",
+    "Tedbir 975.1. Türkiye'nin çok | Dışişleri Bakanlığı (S), 1. Türkiye'nin çok taraflı kalkınma",
+    "MADDE 1- (1) Bu Kararın amacı, 2027 yılı programının uygulanmasına ilişkin usul ve esasları belirlemektir.",
+    "2008 5 7 584 100 - - - 7 489"])
+def test_okunur_satir_anlamsiz_sayilmaz(satir):
+    from mevzuat import metin_duzen as md
+    assert not md.anlamsiz_satir_mi(satir)
+
+
+def test_grafik_ve_cizgisiz_tablo_sayfasi_goruntuyle_gosterilir():
+    from mevzuat import pdf_okuma
+    assert pdf_okuma.ocr_sinifi(GRAFIK_TABLO)[0] == "ocr_goruntu"
+    duz = "\n".join(["MADDE 3- (1) Bu Karar kapsamında yürütülecek faaliyetler Bakanlıkça belirlenir ve uygulanır."] * 20)
+    assert pdf_okuma.ocr_sinifi(duz) == ("ocr", None)
+    # Çöp oranı düşük (sayfanın çoğu düzgün yazı) ama içinde çizgisiz bir tablo var: yeni kural yakalar.
+    tablolu = duz + "\n2002 25 795 e 16 12 s 824\n2003 34 5 652 z 4229 $ s 9915\n2013 12 664 8 17 610 5 s s -4 949"
+    assert pdf_okuma.ocr_sinifi(tablolu) == ("ocr_goruntu", pdf_okuma.ANLAMSIZ_UYARISI)
+
+
+def _eski_okuma(kok: Path) -> tuple[str, list[dict], Path]:
+    """Kural gelmeden önceki okuma: iki düz OCR sayfası, ikincisi grafik/tablo çöpü."""
+    from mevzuat import html_okuma
+    from mevzuat.arsiv_cekim import dosya_yaz
+
+    veri = (FIXTURES / "rg_20261001-3-2_taranmis.pdf").read_bytes()
+    pdf_yolu = dosya_yaz(kok, "pdf", "20.5.1", "metin.pdf", veri)
+    duz = "MADDE 1- Bu Kararın amacı programın uygulanmasıdır.\nMADDE 2- Bu Karar yayımı tarihinde yürürlüğe girer."
+    gorunum = "\n".join(f'<section class="sayfa" data-sayfa="{n}"><p class="sayfa-no">s. {n}</p>'
+                        + html_okuma.duz_metinden_gorunum(m) + "</section>" for n, m in ((1, duz), (2, GRAFIK_TABLO)))
+    sayfalar = [{"no": n, "yontem": "ocr", "karakter": 10, "uyari": [], "goruntu": None, "tablo_yapi": 0,
+                 "tablo_goruntu": 0} for n in (1, 2)]
+    return gorunum, sayfalar, pdf_yolu
+
+
+def test_eski_okumanin_gorunumu_onarilir(tmp_path):
+    from mevzuat import gorunum_onarimi as go
+
+    kok = tmp_path / "arsiv"
+    gorunum, sayfalar, pdf_yolu = _eski_okuma(kok)
+    yeni, yeni_sayfalar, n = go.gorunumu_onar(gorunum, sayfalar, kok / pdf_yolu, kok)
+    assert n == 1 and yeni_sayfalar[0] == sayfalar[0] and sayfalar[1]["yontem"] == "ocr"  # girdi bozulmaz
+    s2 = yeni_sayfalar[1]
+    assert s2["yontem"] == "ocr_goruntu" and (kok / s2["goruntu"]).exists() and go.pdf_okuma.ANLAMSIZ_UYARISI in s2["uyari"]
+    bolum1, bolum2 = yeni.split("</section>")[:2]
+    assert "<figure" not in bolum1 and "Bu Kararın amacı" in bolum1
+    # Sayfa görüntüsü, OCR yazısı altında açılır (arama ve metin aynı kalır).
+    assert bolum2.index("<figure") < bolum2.index('<details class="ocr-metni">') < bolum2.index("TCMB Net Döviz")
+    assert go.gorunumu_onar(yeni, yeni_sayfalar, kok / pdf_yolu, kok)[2] == 0  # ikinci kez dokunmaz
+
+
+def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):
+    from mevzuat import gorunum_onarimi as go
+
+    kok = tmp_path / "arsiv"
+    gorunum, sayfalar, pdf_yolu = _eski_okuma(kok)
+    with Session(engine) as s:
+        k = _kayit(s)
+        s.add(KayitOkumasi(kayit_id=k.id, okundu=datetime(2026, 11, 29), okuyucu_surumu=1, okuma="ocr",
+                           gorunum=gorunum, sayfalar=sayfalar, pdf_yolu=pdf_yolu, ekler=[], resimler=[], kusurlar=[]))
+        s.commit()
+        icerik = k.icerik
+        assert go.gerekli_mi(s)
+        assert go.onar(s, kok) == {"belge": 1, "sayfa": 1, "pdf_yok": 0}
+        ko = s.get(KayitOkumasi, k.id)
+        assert ko.sayfalar[1]["yontem"] == "ocr_goruntu" and s.get(Kayit, k.id).icerik == icerik
+        assert not go.gerekli_mi(s)
+        assert [p["tur"] for p in kayit_okuma.parcalar(ko)] == ["goruntu"]

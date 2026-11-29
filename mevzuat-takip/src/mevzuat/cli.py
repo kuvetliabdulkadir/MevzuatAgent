@@ -554,12 +554,18 @@ def arsiv_dizin_komutu(args: argparse.Namespace) -> None:
 
 # "arsiv-filtre" komutu, konu filtresini arşivin tamamına uygular (arama.py, puan.py).
 def arsiv_filtre_komutu(args: argparse.Namespace) -> None:
-    from mevzuat import arama
+    from mevzuat import arama, gorunum_onarimi
+    from mevzuat.arsiv import arsiv_klasoru
     from mevzuat.tanimlar import konulari_oku
 
     engine = make_engine()
     migrate(engine)
     with Session(engine) as session:
+        # Eski okumaların görünümü yeni sayfa kurallarına (bir kez; siteye istek ve OCR yok, metin değişmez).
+        if gorunum_onarimi.gerekli_mi(session):
+            sayac = gorunum_onarimi.onar(session, arsiv_klasoru(),
+                                         ilerle=lambda i, t: i % 500 == 0 and print(f"görünüm: {i}/{t}", flush=True))
+            print("Görünüm onarımı:", sayac)
         if args.dizin_eksikse and arama.dizin_eksik_mi(session):
             n = arama.dizini_kur(session, ilerle=lambda i, t: print(f"dizin: {i}/{t}", flush=True))
             print(f"Arama dizini kuruldu: {n} satır.")
