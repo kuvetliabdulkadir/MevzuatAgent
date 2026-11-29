@@ -104,7 +104,12 @@ def gizlileri_at(agac: HTMLParser) -> None:
 
 # Seçicisiz sayfalarda asıl metni çıkarır (RSS kaynakları kullanıyor).
 def ana_metin(html: str) -> str:
-    """Seçicisi olmayan sayfanın içeriği. Ana metin kutusu bulunursa o, bulunamazsa menüler dahil bütün sayfa okunur.
+    """Seçicisi olmayan sayfanın içeriği (metin)."""
+    return html_metni(ana_metin_html(html))
+
+
+def ana_metin_html(html: str) -> str:
+    """Seçicisi olmayan sayfanın içerik HTML'i. Ana metin kutusu bulunursa o, bulunamazsa menüler dahil bütün sayfa.
     nav, header ve footer atılmaz, çünkü bazı kurum sitelerinde asıl metin bozuk HTML yüzünden <header> içinde kalıyor."""
     agac = HTMLParser(html)
     # Kod bloklarını sil.
@@ -114,7 +119,15 @@ def ana_metin(html: str) -> str:
     gizlileri_at(agac)
     # Asıl metin kutusunu bul, bulunamazsa bütün sayfayı kullan.
     dugum = ana_icerik_dugumu(agac)
-    return html_metni(dugum.html if dugum is not None else agac.html)
+    return dugum.html if dugum is not None else agac.html
+
+
+def govde_icerigi(govde_html: str) -> Icerik:
+    """Sayfanın asıl metin alanının ya da bir servisin (GİB, WordPress) verdiği gövdenin HTML'i. Metin filtre için;
+    belge, gövdeden kurulan tek başına bir sayfa: rapora giren belge saklanırken arşivle aynı okunur (tablolar, resimler,
+    ekler). Sitenin kendi sayfası değil, çünkü sayfa JavaScript'le oluşuyorsa indirilen kopya boş bir kabuktur."""
+    sayfa = f'<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>{govde_html}</body></html>'
+    return Icerik(html_metni(govde_html), belge=sayfa.encode("utf-8"), belge_turu="html", charset="utf-8")
 
 
 # PDF'in metni, arşivin PDF okuyucusuyla (OCR önbelleği arşivle ortak, görüntüler geçici klasörde kalır).

@@ -295,3 +295,27 @@ def test_pipeline_ilgili_kaydin_belgesini_arsivle_ayni_saklar(engine, tmp_path, 
         ko = s.get(KayitOkumasi, k.id)
         assert ko is not None and ko.okuma == "html" and (tmp_path / "arsiv" / ko.sayfa_yolu).exists()
         assert "9021.29.00.00.00" in k.icerik and k.icerik_durumu == "TAMAM"
+
+
+def test_bos_sayfa_okundu_diye_saklanmaz(engine, tmp_path):
+    """JavaScript'le oluşan sayfanın kabuğu (metin, resim, ek yok) boş okuma olarak kaydedilmez; hata verir."""
+    kabuk = (b"<html><head><title>GIB</title></head><body><div id='__next'></div>"
+             b"<script src='/a.js'></script></body></html>")
+    with Session(engine) as s:
+        k = _kayit(s, url="https://gib.gov.tr/duyuru-arsivi/guncel/1_x", kaynak="gib_mevzuat", icerik="servisten metin")
+        with pytest.raises(ValueError, match="okunacak içerik yok"):
+            kayit_okuma.oku_ve_sakla(s, _Istemci({}), k, kabuk, "text/html", tmp_path / "arsiv", datetime(2026, 11, 29))
+        assert s.get(KayitOkumasi, k.id) is None and k.icerik == "servisten metin"
+
+
+def test_servis_govdesi_arsivle_ayni_okunur(engine, tmp_path):
+    """Servisten gelen gövde (GİB, WordPress) tek başına sayfa olarak okunur: tablo gerçek tablo, metin kaydın metni."""
+    from mevzuat.icerik import govde_icerigi
+
+    ic = govde_icerigi("<p>Kurumlar vergisi sirküleri yayımlandı, oranlar aşağıdaki tabloda.</p>"
+                       "<table><tr><td>Oran</td><td>Yıl</td></tr><tr><td>%25</td><td>2026</td></tr></table>")
+    with Session(engine) as s:
+        k = _kayit(s, url="https://gib.gov.tr/duyuru-arsivi/guncel/1_x", kaynak="gib_mevzuat")
+        ko = kayit_okuma.oku_ve_sakla(s, _Istemci({}), k, ic.belge, ic.belge_turu, tmp_path / "arsiv",
+                                      datetime(2026, 11, 29), ic.charset)
+        assert "Kurumlar vergisi" in k.icerik and [p["tur"] for p in kayit_okuma.parcalar(ko)] == ["tablo"]

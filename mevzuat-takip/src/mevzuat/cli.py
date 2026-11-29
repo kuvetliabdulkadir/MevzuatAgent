@@ -202,17 +202,26 @@ def rapor_belgeleri_oku_komutu(args: argparse.Namespace) -> None:
                                     Kayit.icerik_durumu != "BEKLIYOR").order_by(Kayit.id)
         if not args.yeniden:
             sorgu = sorgu.where(~select(KayitOkumasi.kayit_id).where(KayitOkumasi.kayit_id == Kayit.id).exists())
+        if args.kaynak:
+            sorgu = sorgu.where(Kayit.kaynak.in_(args.kaynak))
         kayitlar = session.scalars(sorgu).all()
+        kaynaklar = _butun_kaynaklar(session)
         istemci = Istemci(client)
         print(f"{len(kayitlar)} kayıt")
         for k in kayitlar:
             if k.degisiklikler or not k.url.startswith(("http://", "https://")):
                 continue  # değişen mevzuat kalemi arşivde; adresi olmayan kayıt
             try:
-                cevap = client.get(k.url)
-                cevap.raise_for_status()
-                veri, tur = cevap.content, cevap.headers.get("content-type", "")
-                charset = cevap.charset_encoding
+                # Belge günlük taramadaki yoldan alınır (servisten okunan kaynakta servisin gövdesi, sayfada metin
+                # alanı). Kaynağı artık tanımlı olmayan kayıtta sayfanın kendisi indirilir.
+                icerik = kaynaklar[k.kaynak].icerik(client, k.dis_id, k.url) if k.kaynak in kaynaklar else None
+                if icerik is not None and icerik.belge:
+                    veri, tur, charset = icerik.belge, icerik.belge_turu, icerik.charset
+                else:
+                    cevap = client.get(k.url)
+                    cevap.raise_for_status()
+                    veri, tur = cevap.content, cevap.headers.get("content-type", "")
+                    charset = cevap.charset_encoding
             except Exception as e:
                 # Kaynakta kalkmış belge: saklanan kopyası varsa (kayit_okumalari) zaten durur, yeniden okunmaz.
                 print(f"  #{k.id} indirilemedi: {e!r}")
@@ -227,6 +236,49 @@ def rapor_belgeleri_oku_komutu(args: argparse.Namespace) -> None:
                 continue
             print(f"  #{k.id} {ko.okuma} · {len(ko.ekler)} ek · {len(kayit_okuma.parcalar(ko))} tablo/görüntü · "
                   f"{k.baslik[:70]}")
+
+
+def _butun_kaynaklar(session: Session) -> dict:
+    """Tanımlı bütün kaynaklar (pasif ve kaldırılmışlar dahil, eski kayıtları okumak için). Kurulamayan atlanır."""
+    from mevzuat.db import KaynakTanimi
+    from mevzuat.sources import kaynak_olustur
+
+    sonuc = {}
+    for t in session.scalars(select(KaynakTanimi)):
+        try:
+            sonuc[t.ad] = kaynak_olustur(t.ad, t.tip, dict(t.ayarlar), t.etiket, t.varsayilan_konular)
+        except ValueError as e:
+            print(f"  {t.ad} kaynağı kurulamadı: {e}")
+    return sonuc
+
+
+# "adresleri-yenile": adres kalıbı sonradan girilen kaynağın (ör. MASAK) eski kayıtlarının adresini kalıba göre
+# yeniden kurar. Kaynak bu işi bilmiyorsa (guncel_adres yok) ya da kalıp yoksa dokunulmaz.
+def adresleri_yenile_komutu(args: argparse.Namespace) -> None:
+    engine = make_engine()
+    migrate(engine)
+    with Session(engine) as session, make_client() as client:
+        kaynaklar = _butun_kaynaklar(session)
+        degisen = 0
+        for ad in args.kaynak:
+            kaynak = kaynaklar.get(ad)
+            if kaynak is None or not hasattr(kaynak, "guncel_adres"):
+                print(f"{ad}: bu kaynak tipinde adres yenilenmez")
+                continue
+            for k in session.scalars(select(Kayit).where(Kayit.kaynak == ad).order_by(Kayit.id)):
+                try:
+                    yeni = kaynak.guncel_adres(client, k.dis_id)
+                except Exception as e:
+                    print(f"  #{k.id} alınamadı: {e!r}")
+                    continue
+                if yeni and yeni != k.url:
+                    print(f"  #{k.id} {k.url} -> {yeni}")
+                    if not args.dene:
+                        k.url = yeni
+                    degisen += 1
+        if not args.dene:
+            session.commit()
+        print(f"{degisen} adres {'değişecek (deneme)' if args.dene else 'değişti'}")
 
 
 # "onizle" komutu, raporun nasıl görüneceğini dosyaya yazar, hiçbir şeyi işaretlemez ya da göndermez.
@@ -710,7 +762,13 @@ def main() -> None:
                         help="İlgili belgeleri arşivle aynı okuyup sakla (sayfa kopyası, ekler, resimler, görüntüler)")
     rb.add_argument("--gun", type=int, default=60, help="Son kaç günün kayıtları (varsayılan 60)")
     rb.add_argument("--yeniden", action="store_true", help="Okuması saklı olanları da yeniden oku")
+    rb.add_argument("--kaynak", action="append", help="Sadece bu kaynağın kayıtları (birden fazla verilebilir)")
     rb.set_defaults(func=rapor_belgeleri_oku_komutu)
+
+    ay = alt.add_parser("adresleri-yenile", help="Adres kalıbı girilen kaynağın eski kayıtlarının adresini yenile")
+    ay.add_argument("--kaynak", action="append", required=True, help="Kaynağın adı (birden fazla verilebilir)")
+    ay.add_argument("--dene", action="store_true", help="Değiştirmeden sadece göster")
+    ay.set_defaults(func=adresleri_yenile_komutu)
 
     rg = alt.add_parser("rg", help="Resmî Gazete fihristini listele")
     rg.add_argument("--tarih", help="YYYY-MM-DD (varsayılan: bugün)")

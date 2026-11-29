@@ -27,7 +27,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser, SelectolaxError
 # tr_kucuk Türkçe'ye uygun küçük harfe çevirir, büyük İ küçük i olur, büyük I küçük ı olur.
 from mevzuat.filtre import tr_kucuk
 # belge_icerigi, PDF ya da HTML baytlarını metne çevirir. html_metni, HTML'i düz metne çevirir.
-from mevzuat.icerik import Icerik, belge_icerigi, html_metni
+from mevzuat.icerik import Icerik, belge_icerigi, govde_icerigi, html_metni
 from mevzuat.sources.base import KayitTaslagi, TaramaAdimi
 
 # Bu dosyaya ait log yazıcısı. Loglarda "mevzuat.sources.liste" adıyla görünür.
@@ -133,11 +133,16 @@ def parse_liste(html: str, taban_url: str, oge: str, baslik: str, tarih: str,
 
 # Duyuru sayfasından sadece asıl metnin olduğu kısmı (menü, alt bilgi hariç) alıp düz metne çevirir.
 def parse_icerik(html: str, secici: str) -> str:
+    return html_metni(icerik_alani(html, secici))
+
+
+# Duyuru sayfasındaki metin alanının HTML'i.
+def icerik_alani(html: str, secici: str) -> str:
     dugum = HTMLParser(html).css_first(secici)
     # Metin alanı bulunamadıysa site tasarımı değişmiş demektir, sessizce boş dönmek yerine hata.
     if dugum is None:
         raise ValueError(f"İçerik alanı bulunamadı ({secici!r}); site tasarımı değişmiş olabilir")
-    return html_metni(dugum.html)
+    return dugum.html
 
 
 # Liste tipli bütün kaynakların ortak sınıfı. html ve tarayici tipleri bundan türer.
@@ -251,8 +256,8 @@ class ListeKaynagi:
             # tarayıcı da gerekmez. Dosya indirilir, PDF okuyucusundan geçer (taranmışsa OCR).
             response = self._belge_indir(client, url)
             return belge_icerigi(response.content, response.headers.get("content-type", ""))
-        # Normal durum, duyuru sayfasını indir, metin alanını çıkar.
-        return Icerik(parse_icerik(self._detay_html(client, url), self.icerik_secici))
+        # Normal durum, duyuru sayfasını indir, metin alanını çıkar (alan, rapora girerse saklanacak belge olur).
+        return govde_icerigi(icerik_alani(self._detay_html(client, url), self.icerik_secici))
 
     # "N gün öncesinden başla" denemeleri için checkpoint değeri, N gün önceki tarih (ör. "2026-09-05").
     def geriye_checkpoint(self, bugun: date, simdi: datetime, gun: int) -> str:

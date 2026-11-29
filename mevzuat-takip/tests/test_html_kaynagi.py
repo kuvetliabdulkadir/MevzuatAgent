@@ -86,8 +86,10 @@ def test_secici_hic_oge_bulamazsa_sessiz_bos_donmez():
 def test_icerik_secilen_alandan():
     istekler = []
     with _istemci(istekler) as c:
-        metin = HtmlKaynagi(**AYAR).icerik(c, "x", "https://www.ornek.gov.tr/duyuru/kiymetli-maden-tebligi").metin
-    assert "16 Ekim 2026" in metin and "Menü" not in metin
+        ic = HtmlKaynagi(**AYAR).icerik(c, "x", "https://www.ornek.gov.tr/duyuru/kiymetli-maden-tebligi")
+    assert "16 Ekim 2026" in ic.metin and "Menü" not in ic.metin
+    # Rapora girerse saklanacak belge seçilen metin alanı (menü değil).
+    assert "16 Ekim 2026".encode() in ic.belge and "Menü".encode() not in ic.belge and ic.belge_turu == "html"
     assert istekler == ["https://www.ornek.gov.tr/duyuru/kiymetli-maden-tebligi"]
 
 

@@ -34,6 +34,10 @@ def oku_ve_sakla(session: Session, ist, kayit: Kayit, veri: bytes, belge_turu: s
     kaydın metni olur; konu eşleşmeleri değişmez."""
     o = arsiv_cekim.belge_oku(session, ist, veri, belge_turu, kayit.url, anahtar(kayit.id), kok, simdi, gunluk,
                               charset=charset, en_fazla_ocr=en_fazla_ocr)
+    # Belgede hiçbir şey yoksa (metin, resim, PDF, ek) saklanacak bir şey de yok. Sessizce boş okuma kaydetmek yerine
+    # hata: JavaScript'le oluşan sayfanın kabuğu böyle görünür; önceki (dolu) okuma varsa bozulmaz.
+    if o.sitede_yok:
+        raise ValueError(f"Belgede okunacak içerik yok ({o.sitede_yok}); sayfa JavaScript'le oluşuyor olabilir")
     ko = session.get(KayitOkumasi, kayit.id)
     if ko is None:
         ko = KayitOkumasi(kayit_id=kayit.id)

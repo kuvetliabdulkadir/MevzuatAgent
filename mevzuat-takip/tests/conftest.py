@@ -41,3 +41,12 @@ def gercek_tarayici_yok(monkeypatch):
         raise RuntimeError(f"Testte gerçek tarayıcı açılmaz: {url}")
 
     monkeypatch.setattr(tarayici, "sayfa_html", yasak)
+
+
+@pytest.fixture(autouse=True)
+def wordpress_dns_yok(monkeypatch):
+    """WordPress taraması duyuru adreslerinin alan adını DNS'te arar; testler internete çıkmaz, adres var sayılır.
+    Çözülemeyen adresi deneyen test bunu kendisi değiştirir."""
+    from mevzuat.sources import wordpress
+
+    monkeypatch.setattr(wordpress, "adres_cozulur", lambda host: True)

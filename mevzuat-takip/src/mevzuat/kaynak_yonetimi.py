@@ -69,7 +69,10 @@ TIP_FORMLARI: dict[str, TipFormu] = {
     "wordpress": TipFormu(
         "WordPress sitesi", "Sitenin WordPress REST API'si (ör. MASAK).", True,
         (Alan("api_url", "API adresi", "url", "Genelde https://site/wp-json/wp/v2/posts (MASAK: …/portal/v2/posts).",
-              zorunlu=True), _ORTUSME),
+              zorunlu=True), _ORTUSME,
+         Alan("adres_kalibi", "Duyuru adresi kalıbı", "metin",
+              "İsteğe bağlı. API'nin verdiği bağlantı açılmıyorsa duyurunun sitedeki adresi; {slug} ya da {id} "
+              "yerine duyurunun kısaltması/numarası konur (MASAK: https://masak.hmb.gov.tr/duyuru/{slug}).")),
     ),
     "gib": TipFormu(
         "GİB duyuruları", "gib.gov.tr'nin kendi JSON API'si. Tek kaynak; eklenmez.", False,

@@ -198,8 +198,10 @@ def test_rss_kaynagi_tarar_ve_icerigi_secicisiz_okur():
     # Örtüşme 1 gün: 30.09'dan beri olanlar.
     assert [k.baslik for k in adim.kayitlar] == [DUYURULAR[0][1], DUYURULAR[1][1]]
     assert adim.kayitlar[0].kaynakca == f"Örnek Duyurusu, 02.10.2026: {DUYURULAR[0][1]}"
-    metin = kaynak.icerik(client, adim.kayitlar[0].dis_id, adim.kayitlar[0].url).metin
-    assert "16 Ekim" in metin and "Kişisel verileriniz" not in metin
+    ic = kaynak.icerik(client, adim.kayitlar[0].dis_id, adim.kayitlar[0].url)
+    assert "16 Ekim" in ic.metin and "Kişisel verileriniz" not in ic.metin
+    # Rapora girerse saklanacak belge sayfanın asıl metin alanı (menü ve çerez yazısı değil).
+    assert b"16 Ekim" in ic.belge and "Kişisel verileriniz".encode() not in ic.belge
 
 
 # ---- bulunamayan, yönlendirme, güvenlik -----------------------------------------------------------------

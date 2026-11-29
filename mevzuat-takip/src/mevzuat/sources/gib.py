@@ -19,7 +19,7 @@ import httpx
 
 # TEKRAR_DENENEBILIR, bu isteğin bağlantı koparsa güvenle tekrar gönderilebileceğini işaretleyen etiket (http.py).
 from mevzuat.http import TEKRAR_DENENEBILIR
-from mevzuat.icerik import Icerik, html_metni
+from mevzuat.icerik import Icerik, govde_icerigi
 from mevzuat.sources.base import KayitTaslagi, TaramaAdimi
 
 # GİB'in duyuru veri servisinin adresi.
@@ -123,7 +123,7 @@ class GibKaynagi:
     def icerik(self, client: httpx.Client, dis_id: str, url: str) -> Icerik:
         response = client.get(f"{API_URL}/findBySlug", params={"slug": url.rsplit("/", 1)[-1], "preview": "false"})
         response.raise_for_status()
-        return Icerik(html_metni(response.json()["resultContainer"]["description"]))
+        return govde_icerigi(response.json()["resultContainer"]["description"])
 
     # Denemeler için N gün önceki zaman.
     def geriye_checkpoint(self, bugun: date, simdi: datetime, gun: int) -> str:

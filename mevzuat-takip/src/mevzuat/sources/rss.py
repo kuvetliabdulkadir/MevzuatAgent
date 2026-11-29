@@ -28,11 +28,11 @@ from urllib.parse import urljoin
 import httpx
 
 # ana_metin, içerik seçicisi verilmemişse sayfadaki asıl yazıyı kendiliğinden bulmaya çalışan fonksiyon.
-from mevzuat.icerik import Icerik, ana_metin
+from mevzuat.icerik import Icerik, ana_metin_html, govde_icerigi
 from mevzuat.sources.base import KayitTaslagi, TaramaAdimi
 # html tipindeki güvenli indirme fonksiyonunu burada da kullanıyoruz (adres kontrolü + indirme).
 from mevzuat.sources.html import _guvenli_indir
-from mevzuat.sources.liste import parse_icerik, tarih_oku
+from mevzuat.sources.liste import icerik_alani, tarih_oku
 
 # Atom akışlarında etiket adlarının başına bu adres ekleniyor (XML "ad alanı"). Arama yaparken lazım.
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -162,7 +162,7 @@ class RssKaynagi:
     # Duyuru sayfasını indirip metnini çıkarır. Seçici verildiyse o alanı, verilmediyse sayfanın ana metnini alır.
     def icerik(self, client: httpx.Client, dis_id: str, url: str) -> Icerik:
         html = _guvenli_indir(client, url, ("https", "http"))
-        return Icerik(parse_icerik(html, self.icerik_secici) if self.icerik_secici else ana_metin(html))
+        return govde_icerigi(icerik_alani(html, self.icerik_secici) if self.icerik_secici else ana_metin_html(html))
 
     # Denemeler için N gün önceki tarih.
     def geriye_checkpoint(self, bugun: date, simdi: datetime, gun: int) -> str:
