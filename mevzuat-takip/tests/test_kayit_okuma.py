@@ -413,3 +413,29 @@ def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):
         assert ko.sayfalar[1]["yontem"] == "ocr_goruntu" and s.get(Kayit, k.id).icerik == icerik
         assert not go.gerekli_mi(s)
         assert [p["tur"] for p in kayit_okuma.parcalar(ko)] == ["goruntu"]
+
+
+def test_cizgisiz_sayi_tablosu_goruntuyle_gosterilir(tmp_path):
+    """Sayıları doğru okunmuş ama sütun düzeni kaybolmuş taranmış tablo (2026 Yıllık Program, TABLO I: 1)."""
+    from mevzuat import gorunum_onarimi as go, html_okuma, metin_duzen as md, pdf_okuma
+
+    tablo = """TABLO I: 1- Dünya Ekonomisinde Temel Göstergeler
+2024 2025(1) 2026(1) 2025(2) 2026(2)
+Büyüme (Yüzde Değişim)
+Dünya 3,3 3,2 31 0,4 01
+Gelişmiş Ekonomiler 1,8 1,6 1,6 0,2 01
+ABD 28 20 21 0,2 0,4
+Japonya 0,1 Li 0,6 0,5 0,0
+Avro Bölgesi 0,9 12 ii 0,4 0,1
+Kaynak: IMF Dünya Ekonomik Görünüm Raporu Ekim 2025"""
+    assert md.sayi_tablosu_var_mi(tablo) and md.anlamsiz_satir_sayisi(tablo) < md.ANLAMSIZ_SATIR_ESIGI
+    assert pdf_okuma.ocr_sinifi(tablo + "\n" + "Dünya ekonomisi 2024 yılında yüzde 3,3 oranında büyümüştür. " * 30) == (
+        "ocr_goruntu", pdf_okuma.TABLO_UYARISI)
+    # Metinde geçen tek tük sayılı cümle tablo sayılmaz.
+    assert not md.sayi_tablosu_var_mi("Madde 5 uyarınca 2024 yılında 3 ay içinde 12 gün süreyle.\n" * 2
+                                       + "Bu Karar yayımı tarihinde yürürlüğe girer.")
+    kok = tmp_path / "arsiv"
+    gorunum, sayfalar, pdf_yolu = _eski_okuma(kok)
+    gorunum = gorunum.replace(html_okuma.duz_metinden_gorunum(GRAFIK_TABLO), html_okuma.duz_metinden_gorunum(tablo))
+    _, yeni, n = go.gorunumu_onar(gorunum, sayfalar, kok / pdf_yolu, kok)
+    assert n == 1 and yeni[1]["yontem"] == "ocr_goruntu" and pdf_okuma.TABLO_UYARISI in yeni[1]["uyari"]

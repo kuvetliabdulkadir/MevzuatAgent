@@ -50,6 +50,7 @@ GURULTULU_COP = 0.15  # bundan fazlası: panelde sayfa görüntüsü, OCR yazıs
 GORSEL_COP = 0.35  # bundan fazlası: görsel/harita, OCR yazısı sadece aramada
 AZ_YAZI = 40  # bundan az parçalı OCR sayfası (kroki, şekil) görüntüyle gösterilir
 ANLAMSIZ_UYARISI = "okunamayan grafik ya da tablo"
+TABLO_UYARISI = "taranmış tablo"
 
 
 @dataclass
@@ -368,6 +369,9 @@ def ocr_sinifi(sonuc: str) -> tuple[str, str | None]:
     # Çizgisiz tablo ya da grafik: satırlar anlamsız kısa parçalarla dolu (tuhaf işaret yığını yok, çöp oranı düşük).
     if md.anlamsiz_satir_sayisi(sonuc) >= md.ANLAMSIZ_SATIR_ESIGI:
         return "ocr_goruntu", ANLAMSIZ_UYARISI
+    # Çizgisiz sayı tablosu: sayılar okunur ama sütun düzeni kaybolur.
+    if md.sayi_tablosu_var_mi(sonuc):
+        return "ocr_goruntu", TABLO_UYARISI
     return "ocr", None
 
 

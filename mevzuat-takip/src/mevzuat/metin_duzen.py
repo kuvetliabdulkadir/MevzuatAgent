@@ -143,6 +143,33 @@ def anlamsiz_satir_sayisi(metin: str) -> int:
     return sum(1 for s in metin.splitlines() if anlamsiz_satir_mi(s))
 
 
+# Taranmış tablonun OCR'ı sütun düzenini kaybeder: "Dünya 3,3 3,2 31 0,4 01" gibi alt alta düz satırlar. Sayılar çoğu
+# zaman doğru okunur (anlamsız satır sayılmaz) ama tablo okunmaz; böyle sayfa görüntüyle gösterilir.
+_SAYI = re.compile(r"^[-+(]?\d[\d.,/%:]*[)%.,]?$")
+SAYI_TABLOSU_SATIRI = 4  # art arda bu kadar sayı satırı (araya tek satır girebilir) tablo sayılır (2026-11-29 ölçümü)
+
+
+def sayi_satiri_mi(satir: str) -> bool:
+    """En az üç sayı ve parçaların en az %40'ı sayı (tablo satırı: ad + sütun değerleri)."""
+    parcalar = satir.split()
+    n = sum(1 for w in parcalar if _SAYI.match(w))
+    return n >= 3 and n / len(parcalar) >= 0.4
+
+
+def sayi_tablosu_var_mi(metin: str) -> bool:
+    seri = ara = 0
+    for s in (x for x in metin.splitlines() if x.strip()):
+        if sayi_satiri_mi(s):
+            seri, ara = seri + 1, 0
+        elif seri and not ara:
+            ara = 1  # tablonun ortasında başlık ya da alt toplam satırı
+        else:
+            seri = ara = 0
+        if seri >= SAYI_TABLOSU_SATIRI:
+            return True
+    return False
+
+
 # "..,....,..,.,.," gibi virgül-nokta yığını (taranmış tablodaki noktalı çizgi) silinir; sadece noktadan oluşan
 # içindekiler çizgisi ("Madde 1 ........ 3") kalır.
 def noktalama_yiginsiz(satir: str) -> str:

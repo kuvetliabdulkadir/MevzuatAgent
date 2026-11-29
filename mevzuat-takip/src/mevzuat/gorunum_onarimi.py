@@ -2,7 +2,7 @@
 
 Arşiv (arsiv_surumleri) ve rapora giren belgeler (kayit_okumalari) okunduktan sonra pdf_okuma.ocr_sinifi'ne kural
 eklenince eski okumalar eski görünümle kalır. Burada saklı görünümdeki OCR sayfaları yeni kuralla yeniden sınıflanır:
-çizgisiz tablo ya da grafik sayfası (metin_duzen.anlamsiz_satir_sayisi) panelde sayfa görüntüsü olur, OCR yazısı
+çizgisiz tablo ya da grafik sayfası (metin_duzen.anlamsiz_satir_sayisi, sayi_tablosu_var_mi) panelde sayfa görüntüsü olur, OCR yazısı
 altında açılır kalır (yeni okumayla aynı düzen). Sayfa görüntüsü saklı PDF'ten çizilir.
 
 Metin, sürüm ve arama dizini DEĞİŞMEZ: yeni sürüm ya da sahte "değişti" kaydı oluşmaz, sadece görünüm ve sayfa bilgisi.
@@ -25,8 +25,8 @@ from mevzuat.db import ArsivSurumu, KayitOkumasi
 log = logging.getLogger(__name__)
 
 AYAR_ANAHTARI = "gorunum_onarimi"
-# Kural değişirse artırılır, onarım bir kez daha çalışır.
-SURUM = 1
+# Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu da görüntüyle.
+SURUM = 2
 
 _BOLUM = re.compile(r'<section class="sayfa" data-sayfa="(\d+)">(.*?)</section>', re.DOTALL)
 _SAYFA_NO = re.compile(r'^<p class="sayfa-no">[^<]*</p>')
@@ -60,6 +60,15 @@ def _satirlar(ic_html: str) -> str:
                      if d.attributes.get("class") != "sayfa-no")
 
 
+def _neden(yazi: str) -> str | None:
+    """Sayfa görüntüyle gösterilmeli mi (pdf_okuma.ocr_sinifi'nin aynı iki kuralı); öyleyse uyarısı."""
+    if md.anlamsiz_satir_sayisi(yazi) >= md.ANLAMSIZ_SATIR_ESIGI:
+        return pdf_okuma.ANLAMSIZ_UYARISI
+    if md.sayi_tablosu_var_mi(yazi):
+        return pdf_okuma.TABLO_UYARISI
+    return None
+
+
 def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Path) -> tuple[str, list[dict], int]:
     """Düz OCR sayfalarından anlamsız satırlı olanları sayfa görüntüsüne çevirir. (görünüm, sayfalar, çevrilen)."""
     bilgi = {int(s.get("no") or 0): s for s in sayfalar}
@@ -69,8 +78,8 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
         s = bilgi.get(no)
         if s is None or s.get("yontem") != "ocr" or s.get("goruntu") or s.get("bolge_goruntu"):
             continue
-        if md.anlamsiz_satir_sayisi(_satirlar(m.group(2))) >= md.ANLAMSIZ_SATIR_ESIGI:
-            adaylar[no] = m
+        if (uyari := _neden(_satirlar(m.group(2)))) is not None:
+            adaylar[no] = (m, uyari)
     if not adaylar or pdf is None or not pdf.exists():
         return gorunum, sayfalar, 0
     klasor = f"goruntu/{sha(pdf.read_bytes())[:16]}"
@@ -79,7 +88,7 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
     parcalar, son = [], 0
     belge = pypdfium2.PdfDocument(str(pdf))
     try:
-        for no, m in sorted(adaylar.items()):
+        for no, (m, uyari) in sorted(adaylar.items()):
             yol = f"{klasor}/s{no}.png"
             if not (kok / yol).exists():
                 pdf_okuma._render(belge, no - 1, kok / yol, pdf_okuma.GORUNTU_DPI)
@@ -93,7 +102,7 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
             son = m.end(2)
             s = yeni_bilgi[no]
             s["yontem"], s["goruntu"] = "ocr_goruntu", yol
-            s["uyari"] = list(s.get("uyari") or []) + [pdf_okuma.ANLAMSIZ_UYARISI]
+            s["uyari"] = list(s.get("uyari") or []) + [uyari]
     finally:
         belge.close()
     parcalar.append(gorunum[son:])
