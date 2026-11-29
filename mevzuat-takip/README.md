@@ -4,13 +4,15 @@ Resmî kaynaklarda yayımlanan mevzuatı ve duyuruları her gün otomatik toplay
 belgelerin içeriğini okuyup her kalemin altında resmî kaynak linki olan bir rapor hazırlayan ve **bir sorumlunun onayından sonra** raporu ilgili ekiplere
 mail ile dağıtan sistem.
 
-Ayrıca mevzuat.gov.tr'de **yürürlükteki bütün mevzuatın sürümlü arşivini** tutar (19 bini aşkın kanun, yönetmelik, tebliğ,
-CB kararı …; metin, ekler, PDF'ler, taranmış sayfalar): değişen mevzuat yeni sürüm olur, önceki sürümle madde madde
-karşılaştırılır, firmayı ilgilendiren değişiklik rapora girer.
+Ayrıca mevzuat.gov.tr'nin listelediği **mevzuatın sürümlü arşivini** tutar (19 bini aşkın kanun, yönetmelik, tebliğ,
+CB kararı …, mülgalar dahil; metin, ekler, PDF'ler, taranmış sayfalar): değişen mevzuat yeni sürüm olur, önceki sürümle
+madde madde karşılaştırılır, firmayı ilgilendiren değişiklik rapora girer.
 
 Bir kuyumculuk firmasında staj projesi olarak geliştirildi (Ekim-Kasım 2026). İş kolları: **Kuyum, Döviz/Altın, Oto kiralama** ve hepsini ilgilendiren **Ortak**.
 
-> **Durum:** Canlıda çalışıyor (Docker, Ubuntu 24.04, HTTPS). Arşivin tam taraması 25.11.2026'da bitti. 550 test geçiyor (Linux).
+> **Durum:** Tek sunucuda canlı (Docker, Ubuntu 24.04, HTTPS). Arşivin tam taraması 25.11.2026'da bitti. 594 test (Windows'ta 590 geçer; 4'ü Tesseract ya da Linux ister, Docker'da hepsi çalışır).
+> Konu seçimi kelime ve puan kuralıyla yapılır, kusursuz değildir; bu yüzden rapor bir insan onaylamadan gitmez
+> (ölçüm ve bilinen sınırlar en altta).
 
 ---
 
@@ -41,7 +43,7 @@ Sağlık kontrolü → sorun varsa yöneticiye UYARI, her pazartesi NABIZ maili
 
 ### Öne çıkanlar
 
-- **Kaçırma yok:** her kaynak kendi kaldığı yerden (checkpoint) devam eder. Sunucu kapalı kaldıysa kaçan günler telafi edilir, kayıt çoğalmaz.
+- **Kaldığı yerden devam:** her kaynak kendi kaldığı yerden (checkpoint) devam eder. Sunucu kapalı kaldıysa kaçan günler telafi edilir, kayıt çoğalmaz.
 - **Bir kaynak çökerse diğerleri devam eder.** Geçici hatalarda 3 deneme (2-4-8 sn).
 - **İnsan onayı zorunlu:** sistem kendiliğinden kimseye rapor göndermez.
 - **Doğru kişiye doğru kalem:** her grup sadece kendi iş kollarının kalemlerini alır. Birden çok gruptaki kişi tek mail alır.
@@ -53,13 +55,24 @@ Sağlık kontrolü → sorun varsa yöneticiye UYARI, her pazartesi NABIZ maili
   boşluk ve dipnot numarası kayması değişiklik sayılmaz.
 - **Tek filtre:** günlük tarama, arşiv ve değişen mevzuat aynı puanı kullanır (başlık, amaç/kapsam, tanımlar, gövde ayrı
   ağırlıklı; "altın" → "altının" evet, "Altınbaş" hayır). Üniversitelerin iç yönetmelikleri hiçbir konuya girmez.
-- **Yapay zekâ yok, uydurma yok:** özet ve "mevzuat hakkında" metnin kendi cümleleridir. OCR metni dayanak sayılmaz, orijinal PDF her zaman ekte.
+- **Tek okuyucu:** günlük tarama, rapora giren belgeler ve arşiv aynı okuyucuyu kullanır (HTML yapısı, ekler, resimler,
+  PDF sayfa ve tablo görüntüleri). Rapora giren belgenin okunan kopyası her kaynakta saklanır (sayfanın metin alanı ya da
+  servisin gövdesi); boş okuma kaydedilmez.
+- **Yapay zekâ kullanılmaz:** özet ve "mevzuat hakkında" metnin kendi cümlelerinden seçilir, yeni cümle yazılmaz.
+  OCR metni hatalı olabilir, dayanak sayılmaz; orijinal PDF her zaman ekte.
 
 ### Arşiv
 
 - **Kapsam:** mevzuat.gov.tr'nin listelediği bütün türler (kanun, KHK, tüzük, CB kararnamesi, yönetmelik, tebliğ, CB kararı,
   CB genelgesi, mülga). Metin HTML yapısıyla; Word/Excel/PowerPoint/RTF ekleri ve zip/rar içleri okunur (LibreOffice);
-  PDF'ler sayfa sayfa, taranmışsa OCR; harita ve tablo sayfalarının görüntüsü saklanır; sitenin PDF'i ayrıca saklanır.
+  PDF'ler sayfa sayfa, taranmışsa OCR; sitenin PDF'i ayrıca saklanır.
+- **Taranmış sayfa:** panelde her taranmış sayfa sayfanın görüntüsüyle gösterilir, OCR ile okunan yazı altındadır.
+  Düz yazı sayfasının görüntüsü ilk açılışta saklı PDF'ten çizilir ve maile girmez; tablo, grafik ya da şekil olan
+  sayfanın görüntüsü maile de girer. Eski okumaların görünümü kurulumdan sonra bir kez kendiliğinden yenilenir
+  (siteye istek ve yeniden OCR yok, metin ve sürüm değişmez).
+- **Rapora giren belgeler:** Resmî Gazete belgeleri arşivde arşiv kaydı gibi listelenir (aynı arama ve pencere);
+  duyurular ve diğer kaynaklar arşive girmez. RG'de değişikliği yayımlanan asıl mevzuat, mevzuat.gov.tr'de yeni sürüm
+  görünene kadar 30 gün her gün kontrol edilir.
 - **Sürüm:** değişen metin v2, v3 olur, eski sürüm silinmez. Kaynak aynı kalıp okuma iyileştiyse "okuma düzeltmesi" (rapora girmez).
 - **Panel:** adında ve metninde arama (Türkçe ek kuralıyla), konu, tür, durum ve sürüm süzgeci (veriden: v1, v2 …; son
   7/30/90 günde değişen); mevzuat penceresinde Metin / Orijinal PDF / Değişiklikler (iki sürüm seçilir; tam metin,
@@ -109,7 +122,7 @@ yeniden başlatma gerekmez. Panelde girilen değer `.env`'in önüne geçer. Mai
 | Çekme, ayrıştırma | httpx, selectolax (Playwright sadece isteğe bağlı yedek tip) |
 | PDF, OCR | pdfplumber, pypdfium2, Tesseract (Türkçe) |
 | Ekler | LibreOffice (doc/xls/ppt/rtf/odt), python-docx/openpyxl, 7-Zip / bsdtar (rar, 7z), zip |
-| Veritabanı | PostgreSQL 16 (sunucu, arama için GIN tam metin dizini), SQLite (geliştirme), SQLAlchemy 2, Alembic (22 migration) |
+| Veritabanı | PostgreSQL 16 (sunucu, arama için GIN tam metin dizini), SQLite (geliştirme), SQLAlchemy 2, Alembic (25 migration) |
 | Fark | difflib (madde ve kelime bazında) |
 | Mail | smtplib, Jinja2 (HTML + düz metin) |
 | Backend | FastAPI (JSON API), imzalı HttpOnly çerez oturumu |
@@ -177,6 +190,8 @@ cd frontend && npm install && npm run dev  # arayüz geliştirme (5173, /api vek
 | `arsiv-kontrol [--sha]` | Teslim kontrolü (sadece okur), rapor `arsiv/kontrol/` altına |
 | `arsiv-dizin`, `arsiv-filtre` | Arama dizinini kurar / konu filtresini arşivin tamamına uygular (konular değişince zamanlayıcı kendisi başlatır) |
 | `filtre-olc` | Konu filtresini test setleriyle ölçer |
+| `rapor-belgeleri-oku [--kaynak ...]` | Rapora giren belgeleri yeniden okur ve saklar |
+| `adresleri-yenile` | Kaynağın adres kalıbı değişince kayıtlı belge adreslerini yeniler |
 
 ## Klasörler
 
@@ -194,6 +209,8 @@ src/mevzuat/
   arsiv.py             arşiv işi (liste, metin, haftalık), panel verisi
   arsiv_cekim.py       bir mevzuatın çekimi ve sürümlenmesi
   html_okuma.py, pdf_okuma.py, ek_okuma.py, metin_duzen.py   okuyucular (yapı, OCR, ekler, metin onarımı)
+  kayit_okuma.py       rapora giren belgenin okunması ve saklanması (arşivle aynı okuyucu)
+  gorunum_onarimi.py   eski okumaların görünümünü bir kez yeniler (taranmış sayfa görüntüleri)
   arsiv_fark.py        iki sürümün madde ve kelime farkı
   arama.py             arşivde tam metin arama, konu filtresinin arşive uygulanması
   arsiv_kontrol.py     teslim kontrolü
@@ -211,9 +228,26 @@ tests/                 testler ve gerçek sayfalardan alınmış örnekler
 
 ## Rakamlar
 
-8 konu · 24 tablo · 22 migration · 550 test ·
+8 konu · 25 tablo · 25 migration · 594 test ·
 90 günlük gerçek veride 716 Resmî Gazete başlığından 85'i ilgili · Resmî Gazete PDF'lerinin %82'si taranmış görüntü.
 
-Arşiv (26.11.2026): 19.352 mevzuat (19.350'sinin metni; 3'ünü site vermiyor) · ~17 GB dosya (PDF 8,1 GB, sayfa görüntüleri
-4,5 GB, ekler 3,5 GB) · 41.883 dosya · 3.993 mevzuatta 28.561 OCR sayfası · arama dizininde 362 bin madde ·
-tam tarama sunucuda ~2 gün (istekler arası 1,5 sn).
+Arşiv (26.11.2026 teslim paketi): 19.352 mevzuat (19.350'sinin metni; 3'ünü site vermiyor) · ~17 GB dosya (PDF 8,1 GB,
+sayfa görüntüleri 4,5 GB, ekler 3,5 GB) · 41.883 dosya · 3.993 mevzuatta 28.561 OCR sayfası · arama dizininde 362 bin madde ·
+tam tarama sunucuda ~2 gün (istekler arası 1,5 sn). Bu rakamlar o günün; sonraki görünüm onarımları dosya sayısını artırdı.
+
+**Konu filtresi ölçümü** (`filtre-olc`, elle işaretlenmiş arşiv seti, 199 belge, 60'ı ilgili, eşik 10): doğruluk 0,81,
+kapsama 0,92. Yani gelen her 5 kalemden yaklaşık 1'i gereksiz, gerçekten ilgili 12 belgeden yaklaşık 1'i kaçabilir.
+Set küçüktür; bazı konularda (ör. araç kiralama, döviz) doğruluk düşük.
+
+## Bilinen sınırlar
+
+- Konu seçimi kelime kuralıdır, anlam çıkarmaz: başlığı ilgisiz görünen ama içi ilgili belge kaçabilir, kelimesi tutan
+  ilgisiz belge gelebilir. Onaylayıcı bunu ayıklamak için var.
+- OCR (Tesseract) taranmış sayfalarda harf ve sayı hatası yapar; tablo ve grafiklerde sütun düzeni kaybolur. Bu yüzden
+  taranmış sayfa görüntüsüyle birlikte gösterilir, aramada OCR hatalı kelimeler bulunmayabilir.
+- İçeriği JavaScript ile yüklenen siteler okunmaz (tarayıcı tipi kodda var, sunucuda Chromium kurulu değil).
+- Kaynak site yapısını ya da adresini değiştirirse o kaynak hata verir ya da boş döner. Hata uyarı mailiyle, ilerlemeyen
+  kaynak haftalık nabız mailinde görünür; kaynak tanımını bir kişinin düzeltmesi gerekir.
+- mevzuat.gov.tr metni güncellemeyi geç yansıtabilir; arşiv sitenin o anki hâlini tutar, resmî dayanak Resmî Gazete'dir.
+- Tek sunucu, tek veritabanı: gece yedeği aynı sunucuya alınır. Başka makineye kopyalama kurulumda ayrıca ayarlanmalıdır
+  ([deploy/DOCKER.md](deploy/DOCKER.md)).
