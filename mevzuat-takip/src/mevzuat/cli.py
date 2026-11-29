@@ -190,7 +190,7 @@ def ilgili_komutu(args: argparse.Namespace) -> None:
 def rapor_belgeleri_oku_komutu(args: argparse.Namespace) -> None:
     from mevzuat import kayit_okuma
     from mevzuat.arsiv import Istemci, arsiv_klasoru
-    from mevzuat.db import KayitBelgesi, KayitOkumasi
+    from mevzuat.db import KayitOkumasi
 
     engine = make_engine()
     migrate(engine)
@@ -214,12 +214,9 @@ def rapor_belgeleri_oku_komutu(args: argparse.Namespace) -> None:
                 veri, tur = cevap.content, cevap.headers.get("content-type", "")
                 charset = cevap.charset_encoding
             except Exception as e:
-                # Kaynakta kalkmış belge: daha önce saklanan PDF kopyası varsa ondan okunur.
-                eski = session.get(KayitBelgesi, k.id)
-                if eski is None:
-                    print(f"  #{k.id} indirilemedi, kopyası da yok: {e!r}")
-                    continue
-                veri, tur, charset = eski.veri, eski.mime, None
+                # Kaynakta kalkmış belge: saklanan kopyası varsa (kayit_okumalari) zaten durur, yeniden okunmaz.
+                print(f"  #{k.id} indirilemedi: {e!r}")
+                continue
             try:
                 with session.begin_nested():
                     ko = kayit_okuma.oku_ve_sakla(session, istemci, k, veri, tur, kok, datetime.now(), charset)

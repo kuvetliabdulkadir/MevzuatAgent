@@ -9,7 +9,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 
-from sqlalchemy import (JSON, ForeignKey, event, Index, LargeBinary, MetaData, String, Text, UniqueConstraint,
+from sqlalchemy import (JSON, ForeignKey, event, Index, MetaData, String, Text, UniqueConstraint,
                         create_engine, false, text)
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -218,35 +218,6 @@ class KayitOkumasi(Base):
     resimler: Mapped[list] = mapped_column(JSON, default=list)
     sayfalar: Mapped[list] = mapped_column(JSON, default=list)
     kusurlar: Mapped[list] = mapped_column(JSON, default=list)
-
-
-# ESKİ (0023): kayit_okumalari'ndan önceki ayrı saklama. Sadece geriye dönük okuma (cli rapor-belgeleri-oku) PDF
-# kopyasını buradan alır; sonra kaldırılacak.
-class KayitGorseli(Base):
-    __tablename__ = "kayit_gorselleri"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    kayit_id: Mapped[int] = mapped_column(ForeignKey("kayitlar.id"), index=True)
-    sira: Mapped[int]
-    sayfa: Mapped[int]  # 1'den başlar
-    tur: Mapped[str] = mapped_column(String(20))  # tablo (satırlar) / goruntu (png)
-    aciklama: Mapped[str] = mapped_column(String(200), default="")
-    tablo: Mapped[list | None] = mapped_column(JSON)  # [[hücre, None (birleşik hücrenin devamı), …], …]
-    png: Mapped[bytes | None] = mapped_column(LargeBinary)
-    genislik: Mapped[int | None]
-    yukseklik: Mapped[int | None]
-
-
-# ESKİ (0023): rapora giren PDF belgenin kendisi (veritabanında). Yenisi arşiv klasöründe (kayit_okumalari.pdf_yolu).
-class KayitBelgesi(Base):
-    __tablename__ = "kayit_belgeleri"
-
-    kayit_id: Mapped[int] = mapped_column(ForeignKey("kayitlar.id"), primary_key=True)
-    sha256: Mapped[str] = mapped_column(String(64))
-    mime: Mapped[str] = mapped_column(String(100))
-    boyut: Mapped[int]
-    veri: Mapped[bytes] = mapped_column(LargeBinary)
-    alindi: Mapped[datetime]
 
 
 # Alıcı gruplarının tablosu.
