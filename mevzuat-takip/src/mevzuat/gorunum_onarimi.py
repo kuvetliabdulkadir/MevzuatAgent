@@ -1,9 +1,9 @@
 """Eski okumaların görünümünü yeni sayfa kurallarına getirir. Kaynaktan bağımsız; siteye istek ve OCR yok.
 
 Arşiv (arsiv_surumleri) ve rapora giren belgeler (kayit_okumalari) okunduktan sonra pdf_okuma.ocr_sinifi'ne kural
-eklenince eski okumalar eski görünümle kalır. Burada saklı görünümdeki OCR sayfaları yeni kuralla yeniden sınıflanır:
-çizgisiz tablo ya da grafik sayfası (metin_duzen.anlamsiz_satir_sayisi, sayi_tablosu_var_mi) panelde sayfa görüntüsü olur, OCR yazısı
-altında açılır kalır (yeni okumayla aynı düzen). Sayfa görüntüsü saklı PDF'ten çizilir.
+eklenince eski okumalar eski görünümle kalır. Burada saklı görünümdeki düz OCR sayfaları yeni okumayla aynı düzene gelir:
+sayfanın görüntüsü, OCR yazısı altında açılır. Tablo/grafik sayfası (metin_duzen kuralları) hemen çizilir; düz yazı
+sayfasınınki ilk açılışta saklı PDF'ten (arsiv.goruntu_bul_ya_da_ciz), disk önceden dolmaz.
 
 Metin, sürüm ve arama dizini DEĞİŞMEZ: yeni sürüm ya da sahte "değişti" kaydı oluşmaz, sadece görünüm ve sayfa bilgisi.
 İş bir kez yapılır (sistem_ayarlari'nda sürüm); zamanlayıcı kurulumdan sonra kendiliğinden başlatır (arsiv-filtre).
@@ -25,8 +25,9 @@ from mevzuat.db import ArsivSurumu, KayitOkumasi
 log = logging.getLogger(__name__)
 
 AYAR_ANAHTARI = "gorunum_onarimi"
-# Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu, 3: tablo/grafik/şekil başlığı.
-SURUM = 3
+# Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu, 3: tablo/grafik/şekil başlığı,
+# 4: taranmış her sayfa görüntüyle (düz yazı sayfasınınki ilk açılışta çizilir; kullanıcı kararı 2026-11-30).
+SURUM = 4
 
 _BOLUM = re.compile(r'<section class="sayfa" data-sayfa="(\d+)">(.*?)</section>', re.DOTALL)
 _SAYFA_NO = re.compile(r'^<p class="sayfa-no">[^<]*</p>')
@@ -71,42 +72,54 @@ def _neden(yazi: str) -> str | None:
     return None
 
 
+def _klasor(pdf: Path) -> str:
+    """Sayfa görüntülerinin klasörü: PDF'in özetinin ilk 16 hanesi (arsiv_cekim.dosya_yaz dosyayı böyle adlandırır)."""
+    ad = pdf.name[:16]
+    return f"goruntu/{ad}" if re.fullmatch(r"[0-9a-f]{16}", ad) else f"goruntu/{sha(pdf.read_bytes())[:16]}"
+
+
 def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Path) -> tuple[str, list[dict], int]:
-    """Düz OCR sayfalarından anlamsız satırlı olanları sayfa görüntüsüne çevirir. (görünüm, sayfalar, çevrilen)."""
+    """Düz OCR sayfaları sayfanın görüntüsüyle, OCR yazısı altında: tablo/grafik sayfasınınki hemen çizilir
+    (ocr_goruntu, maile girer), düz yazı sayfasınınki ilk açılışta (pdf_okuma.tarama_gorunumu). (görünüm, sayfalar,
+    değişen sayfa sayısı)."""
     bilgi = {int(s.get("no") or 0): s for s in sayfalar}
     adaylar = {}
     for m in _BOLUM.finditer(gorunum):
         no = int(m.group(1))
         s = bilgi.get(no)
-        if s is None or s.get("yontem") != "ocr" or s.get("goruntu") or s.get("bolge_goruntu"):
+        if (s is None or s.get("yontem") != "ocr" or s.get("goruntu") or s.get("bolge_goruntu")
+                or f'<figure class="{pdf_okuma.TARAMA_SINIFI}"' in m.group(2)):
             continue
-        if (uyari := _neden(_satirlar(m.group(2)))) is not None:
-            adaylar[no] = (m, uyari)
+        adaylar[no] = (m, _neden(_satirlar(m.group(2))))
     if not adaylar or pdf is None or not pdf.exists():
         return gorunum, sayfalar, 0
-    klasor = f"goruntu/{sha(pdf.read_bytes())[:16]}"
+    klasor = _klasor(pdf)
     yeni_sayfalar = [dict(s) for s in sayfalar]
     yeni_bilgi = {int(s.get("no") or 0): s for s in yeni_sayfalar}
-    parcalar, son = [], 0
-    belge = pypdfium2.PdfDocument(str(pdf))
+    parcalar, son, belge = [], 0, None
     try:
         for no, (m, uyari) in sorted(adaylar.items()):
             yol = f"{klasor}/s{no}.png"
-            if not (kok / yol).exists():
-                pdf_okuma._render(belge, no - 1, kok / yol, pdf_okuma.GORUNTU_DPI)
             ic = m.group(2)
             bas = _SAYFA_NO.match(ic)
             sayfa_no = bas.group(0) if bas else f'<p class="sayfa-no">s. {no}</p>'
             yazi = ic[bas.end():] if bas else ic
-            yeni_ic = (sayfa_no + pdf_okuma._goruntu_html(yol, f"s. {no}")
-                       + '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>' + yazi + "</details>")
+            if uyari is None:
+                yeni_ic = sayfa_no + "".join(pdf_okuma.tarama_gorunumu(yol, no, [yazi]))
+            else:
+                if not (kok / yol).exists():
+                    belge = belge or pypdfium2.PdfDocument(str(pdf))
+                    pdf_okuma._render(belge, no - 1, kok / yol, pdf_okuma.GORUNTU_DPI)
+                yeni_ic = (sayfa_no + pdf_okuma._goruntu_html(yol, f"s. {no}")
+                           + '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>' + yazi + "</details>")
+                s = yeni_bilgi[no]
+                s["yontem"], s["goruntu"] = "ocr_goruntu", yol
+                s["uyari"] = list(s.get("uyari") or []) + [uyari]
             parcalar += [gorunum[son:m.start(2)], yeni_ic]
             son = m.end(2)
-            s = yeni_bilgi[no]
-            s["yontem"], s["goruntu"] = "ocr_goruntu", yol
-            s["uyari"] = list(s.get("uyari") or []) + [uyari]
     finally:
-        belge.close()
+        if belge is not None:
+            belge.close()
     parcalar.append(gorunum[son:])
     return "".join(parcalar), yeni_sayfalar, len(adaylar)
 

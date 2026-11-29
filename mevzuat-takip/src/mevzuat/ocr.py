@@ -93,27 +93,3 @@ def goruntu_oku(goruntu: Path, zaman_asimi: int = SAYFA_ZAMAN_ASIMI, tek_cekirde
     return sonuc.stdout.decode("utf-8", "replace").replace("\r\n", "\n").strip()
 
 
-# Bir resmi satır konumlarıyla okur (Tesseract TSV): [(yazı, sol, üst, sağ, alt)], piksel. Taranmış sayfada okunamayan
-# bölgenin yerini bulmak için (pdf_okuma, taranmis_bolge).
-def satir_konumlari(goruntu: Path, zaman_asimi: int = SAYFA_ZAMAN_ASIMI) -> list[tuple[str, int, int, int, int]]:
-    # "tsv" ayar dosyası her tessdata klasöründe yok (tessdata_best), ayar doğrudan verilir.
-    komut = _komut(str(goruntu)) + ["-c", "tessedit_create_tsv=1", "-c", "tessedit_create_txt=0"]
-    try:
-        sonuc = subprocess.run(komut, capture_output=True, timeout=zaman_asimi)
-    except subprocess.TimeoutExpired as e:
-        raise OcrHatasi(f"OCR {zaman_asimi} sn içinde bitmedi") from e
-    if sonuc.returncode != 0:
-        raise OcrHatasi(f"Tesseract hata verdi: {sonuc.stderr.decode('utf-8', 'replace')[:300]}")
-    satirlar: dict[tuple, list] = {}
-    for satir in sonuc.stdout.decode("utf-8", "replace").splitlines()[1:]:
-        p = satir.split(chr(9))  # sekme
-        if len(p) < 12 or p[0] != "5" or not p[11].strip():
-            continue
-        anahtar = (int(p[2]), int(p[3]), int(p[4]))
-        sol, ust, gen, yuk = (int(x) for x in p[6:10])
-        if (s := satirlar.get(anahtar)) is None:
-            satirlar[anahtar] = [p[11], sol, ust, sol + gen, ust + yuk]
-        else:
-            s[0] += " " + p[11]
-            s[1], s[2], s[3], s[4] = min(s[1], sol), min(s[2], ust), max(s[3], sol + gen), max(s[4], ust + yuk)
-    return sorted((tuple(s) for s in satirlar.values()), key=lambda s: (s[2], s[1]))

@@ -99,8 +99,8 @@ def parcalar(ko: KayitOkumasi | None) -> list[dict]:
                           "aciklama": (f"s. {sayfa} " if sayfa else "") + f"tablo {sayac[sayfa]}"})
             continue
         img = d.css_first("img")
-        if img is None:
-            continue
+        if img is None or "tarama" in (d.attributes.get("class") or "").split():
+            continue  # taranmış düz yazı sayfasının tam görüntüsü belgedeki tablo/görüntü değil, maile girmez
         a = img.attributes
         parca = {"tur": "goruntu", "sayfa": sayfa, "aciklama": html_lib.unescape(a.get("alt") or "görsel")}
         if a.get("data-yol"):

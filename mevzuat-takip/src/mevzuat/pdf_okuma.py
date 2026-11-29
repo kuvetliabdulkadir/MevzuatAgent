@@ -15,9 +15,10 @@ okunmadan kalıyordu (25 belgede 599 sayfa). OCR da 30 sayfada kesiliyordu (66 b
      satır satır ("hücre | hücre") yer alır, arama ve fark için.
   5. Bir sayfa okunamazsa (OCR zaman aşımı, Tesseract yok) sadece o sayfa "okunamadı" olur, belge kesilmez ve
      kalite "kusurlu" işaretlenir.
-  6. Düz OCR metni çıkan sayfada OCR'ın harf yığınına çevirdiği satırlar varsa (taranmış tablo, işaret kutuları)
-     o bölgeler sayfadan kesilip görünüme eklenir (taranmis_bolge); görünümde yığının yerine "okunamayan bölüm" notu
-     yazılır. Metin değişmez (arama, fark ve sürüm özeti aynı kalır).
+  6. Taranmış (OCR'lı) her sayfa panelde sayfanın görüntüsüyle gösterilir, OCR yazısı altında açılır bölümde durur:
+     OCR dipnotta, damgada, numarada yanılabilir, sayfanın kendisi yanılmaz (kullanıcı kararı, 2026-11-30). Tablo,
+     grafik ve gürültülü sayfanın görüntüsü okurken çizilir (ocr_goruntu, maile de girer); düz yazı sayfasınınki
+     ilk açılışta saklı PDF'ten çizilir (tarama_gorunumu, arsiv.goruntu_bul_ya_da_ciz). Metin değişmez.
 Arşiv, günlük tarama ve rapora giren belgeler aynı okuyucuyu kullanır (arsiv_cekim.belge_oku).
 """
 
@@ -32,7 +33,7 @@ from pathlib import Path
 import pdfplumber
 import pypdfium2
 
-from mevzuat import html_okuma, metin_duzen as md, ocr, taranmis_bolge
+from mevzuat import html_okuma, metin_duzen as md, ocr
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +125,26 @@ def _goruntu_html(yol: str, alt: str, sinif: str = "sayfa-goruntusu") -> str:
     return f'<figure class="{sinif}"><img data-yol="{html_lib.escape(yol)}" alt="{html_lib.escape(alt)}"></figure>'
 
 
+TARAMA_SINIFI = "sayfa-goruntusu tarama"  # ilk açılışta çizilen tam sayfa görüntüsü; maile girmez (kayit_okuma.parcalar)
+
+
+def tarama_gorunumu(yol: str, no: int, yazi: list[str]) -> list[str]:
+    """Taranmış düz yazı sayfası: sayfanın görüntüsü (dosyası ilk açılışta çizilir), OCR yazısı altında açılır."""
+    return [_goruntu_html(yol, f"s. {no}", TARAMA_SINIFI),
+            '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>' + "".join(yazi) + "</details>"]
+
+
+def sayfayi_ciz(pdf_yolu: Path, no: int, hedef: Path) -> None:
+    """PDF'in `no`. sayfasının panel görüntüsü (yarım yazılmış dosya görünmesin diye geçici adla)."""
+    belge = pypdfium2.PdfDocument(str(pdf_yolu))
+    try:
+        gecici = hedef.with_name(hedef.name + ".yaziliyor")
+        _render(belge, no - 1, gecici, GORUNTU_DPI)
+        gecici.replace(hedef)
+    finally:
+        belge.close()
+
+
 class _Onbellek:
     """OCR sonuçları, sayfa sayfa. İş yarıda kalırsa okunmuş sayfalar yeniden okunmaz."""
 
@@ -151,7 +172,7 @@ class _Onbellek:
 def _render(pdf: pypdfium2.PdfDocument, i: int, hedef: Path, dpi: int) -> None:
     hedef.parent.mkdir(parents=True, exist_ok=True)
     gorsel = pdf[i].render(scale=dpi / 72).to_pil()
-    gorsel.save(hedef, optimize=True)
+    gorsel.save(hedef, format="PNG", optimize=True)
 
 
 @dataclass
@@ -409,8 +430,7 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
                 bilgi["uyari"].append(uyari)
             if sinif == "ocr":
                 o.duz_sayfa(i, md.satirlari_birlestir(sonuc))
-                goruntu_pdf = goruntu_pdf or pypdfium2.PdfDocument(str(o.pdf_yolu))
-                _bolgeleri_kes(o, goruntu_pdf, i, taranmis_bolge.bozuk_satir_var_mi(sonuc))
+                o.gorunum[i] = tarama_gorunumu(o.goruntu_yolu(i), i + 1, o.gorunum[i])
                 continue
             yol = o.goruntu_yolu(i)
             if not (o.kok / yol).exists():
@@ -431,38 +451,6 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
     finally:
         if goruntu_pdf is not None:
             goruntu_pdf.close()
-
-
-# Düz OCR sayfasındaki okunamayan bölgeler (taranmis_bolge): görünümde yığın satırların yerine not, altında bölgelerin
-# sayfadan kesilmiş görüntüleri. Hata sayfayı bozmaz, sadece görüntü çıkmaz.
-def _bolgeleri_kes(o: _Okunus, pdf: pypdfium2.PdfDocument, i: int, bozuk_satir: bool) -> None:
-    """Çizgili tablolar her düz OCR sayfasında aranır; bozuk satır bölgeleri (ikinci bir Tesseract okuması ister)
-    sadece metninde harf yığını satır olan sayfada."""
-    bilgi = o.bilgi[i]
-    try:
-        resim = pdf[i].render(scale=ocr.DPI / 72).to_pil()
-        with tempfile.TemporaryDirectory() as tmp:
-            yol = Path(tmp) / "sayfa.png"
-            if bozuk_satir:
-                resim.save(yol)
-            bulunan = taranmis_bolge.bolgeler(resim, yol if bozuk_satir else None)
-    except Exception as e:
-        log.warning("Okunamayan bölgeler bulunamadı %s s.%d: %r", o.pdf_yolu, i + 1, e)
-        bilgi["uyari"].append(f"okunamayan bölge aranamadı: {e!r}"[:200])
-        return
-    figurler = []
-    for n, (kutu, tablo) in enumerate(bulunan, start=1):
-        goruntu = o.goruntu_yolu(i, f"-bolge{n}")
-        hedef = o.kok / goruntu
-        if not hedef.exists():
-            hedef.parent.mkdir(parents=True, exist_ok=True)
-            hedef.write_bytes(taranmis_bolge.png(resim.crop(kutu)))
-        ad = "tablo (taranmış)" if tablo else "okunamayan bölüm (taranmış tablo ya da görsel)"
-        figurler.append(_goruntu_html(goruntu, f"s. {i + 1} {ad}" + (f" {n}" if len(bulunan) > 1 else ""),
-                                      "bolge-goruntusu"))
-    if figurler:
-        bilgi["bolge_goruntu"] = len(figurler)
-        o.gorunum[i] = [html_okuma.duz_metinden_gorunum(md.okunamayanlari_ayikla(o.metin[i], ocr=True))] + figurler
 
 
 # Bir resim dosyasını (HTML sayfasındaki gövde resmi, ek içindeki resim) okur. Anlamsızsa (fotoğraf, harita) boş döner.

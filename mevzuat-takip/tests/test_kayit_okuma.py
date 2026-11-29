@@ -1,5 +1,5 @@
-"""Rapora giren belgenin arşivle aynı okunuşu: HTML sayfa (kopya, ekler, resimler, gerçek tablolar), taranmış PDF'te
-okunamayan bölgeler, mailde gömülü görüntü, arşiv penceresi ve günlük işin belgeyi saklaması."""
+"""Rapora giren belgenin arşivle aynı okunuşu: HTML sayfa (kopya, ekler, resimler, gerçek tablolar), taranmış PDF'in
+sayfa görüntüleri, mailde gömülü görüntü, arşiv penceresi ve günlük işin belgeyi saklaması."""
 import io
 from datetime import date, datetime
 from email import message_from_bytes
@@ -8,12 +8,12 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from mevzuat import kayit_okuma, rapor, taranmis_bolge as tb
+from mevzuat import kayit_okuma, rapor
 from mevzuat.db import ArsivMevzuat, ArsivSurumu, Calisma, Kayit, KayitOkumasi, Rapor, init_db
 from mevzuat.mail import mesaj_olustur
 from mevzuat.web import uygulama_olustur
@@ -24,47 +24,11 @@ PAROLA = "dogru-parola-123"
 RG_EKLI = "https://www.resmigazete.gov.tr/eskiler/2026/11/20261126-4.htm"
 
 
-# --- taranmış sayfada okunamayan bölgeler ----------------------------------------------------------------------
+# --- taranmış sayfa: sayfanın görüntüsü, OCR yazısı altında ------------------------------------------------------
 
-def _sayfa(cizgiler: list[int], genislik=2000, yukseklik=2800, dikey=True) -> Image.Image:
-    resim = Image.new("RGB", (genislik, yukseklik), "white")
-    c = ImageDraw.Draw(resim)
-    for y in cizgiler:
-        c.line([(200, y), (1800, y)], fill="black", width=3)
-    if dikey and len(cizgiler) > 1:
-        for x in (200, 1200, 1800):
-            c.line([(x, cizgiler[0]), (x, cizgiler[-2] if cizgiler[-1] - cizgiler[-2] > 500 else cizgiler[-1])],
-                   fill="black", width=3)
-    for y in range(100, 2700, 60):  # yazı satırları (çizgi sayılmamalı)
-        for x in range(200, 1700, 90):
-            c.rectangle([x, y, x + 50, y + 20], fill="black")
-    return resim
-
-
-def test_cizgili_tablo_bulunur_tek_cizgi_tablo_degil():
-    kutular = tb.cizgili_tablolar(_sayfa([1000, 1060, 1120, 1180, 2500]))
-    assert len(kutular) == 1
-    sol, ust, sag, alt = kutular[0]
-    assert abs(ust - 1000) <= 3 and abs(alt - 1180) <= 3 and sol <= 220 and sag >= 1780
-    assert tb.cizgili_tablolar(_sayfa([50, 1400, 2750])) == []  # sayfa çerçevesi
-    assert tb.cizgili_tablolar(_sayfa([1000, 1060, 1120, 1180], dikey=False)) == []  # altı çizili paragraf
-
-
-def test_bozuk_satir_bolgesi_kenar_satirlariyla():
-    S = tb._Satir
-    satirlar = [
-        S("Tesiste aşağıdaki petroller* depolanacaktır.", 90, 270, 1500, 310),
-        S("HAMPETROr..,....,..,.,.,.,.,... | |", 86, 312, 1500, 380),
-        S(".YakitNafta.'*<<<cC (0", 86, 410, 1500, 480),
-        S("GEZ", 86, 485, 200, 500),
-        S("Biodizel Türleri ,*|*|*|*<(«(«(«c«c«c«coc0c 00", 86, 510, 1500, 580),
-        S("(*) Depolanacak petroller (x) ile işaretlenecektir.", 100, 928, 1500, 966),
-    ]
-    assert tb.bozuk_bolgeler(satirlar) == [(1, 4)]
-
-
-def test_taranmis_pdf_tablolari_kesilir(tmp_path, monkeypatch):
-    # RG ÖTV kararı, gövdesi resim: OCR'lı sayfadaki iki tutar tablosu ortak PDF okuyucusunda kesilip görüntü olur.
+def test_taranmis_sayfa_goruntuyle_gosterilir(tmp_path):
+    # RG ÖTV kararı, gövdesi resim: OCR'lı her sayfa panelde sayfanın görüntüsüyle (düz yazı sayfasınınki ilk açılışta
+    # çizilir), OCR yazısı altında açılır bölümde; metin değişmez.
     from conftest import turkce_ocr_var
     if not turkce_ocr_var():
         pytest.skip("Türkçe OCR yok")
@@ -72,9 +36,10 @@ def test_taranmis_pdf_tablolari_kesilir(tmp_path, monkeypatch):
     yol = tmp_path / "b.pdf"
     yol.write_bytes((FIXTURES / "rg_20261001-3-3_govde_gorsel.pdf").read_bytes())
     p = pdf_okuma.pdf_oku(yol, tmp_path, "goruntu/x")
-    assert sum(s.get("bolge_goruntu", 0) for s in p.sayfalar) >= 1 or any(s["goruntu"] for s in p.sayfalar)
-    for g in tmp_path.rglob("*-bolge*.png"):
-        assert g.read_bytes().startswith(b"\x89PNG") and len(g.read_bytes()) < 200_000
+    for s in p.sayfalar:
+        if s["yontem"] in ("ocr", "ocr_goruntu"):
+            bolum = p.gorunum.split(f'data-sayfa="{s["no"]}"')[1].split("</section>")[0]
+            assert "<figure" in bolum and '<details class="ocr-metni">' in bolum
 
 
 # --- veritabanı ve kayıtlar ------------------------------------------------------------------------------------
@@ -386,11 +351,13 @@ def test_eski_okumanin_gorunumu_onarilir(tmp_path):
     kok = tmp_path / "arsiv"
     gorunum, sayfalar, pdf_yolu = _eski_okuma(kok)
     yeni, yeni_sayfalar, n = go.gorunumu_onar(gorunum, sayfalar, kok / pdf_yolu, kok)
-    assert n == 1 and yeni_sayfalar[0] == sayfalar[0] and sayfalar[1]["yontem"] == "ocr"  # girdi bozulmaz
+    assert n == 2 and yeni_sayfalar[0] == sayfalar[0] and sayfalar[1]["yontem"] == "ocr"  # girdi bozulmaz
     s2 = yeni_sayfalar[1]
     assert s2["yontem"] == "ocr_goruntu" and (kok / s2["goruntu"]).exists() and go.pdf_okuma.ANLAMSIZ_UYARISI in s2["uyari"]
     bolum1, bolum2 = yeni.split("</section>")[:2]
-    assert "<figure" not in bolum1 and "Bu Kararın amacı" in bolum1
+    # Düz yazı sayfası: görüntüsü ilk açılışta çizilir (dosya yok, sayfa bilgisi değişmez), yazısı altında.
+    assert 'class="sayfa-goruntusu tarama"' in bolum1 and "Bu Kararın amacı" in bolum1
+    assert yeni_sayfalar[0]["goruntu"] is None and not list((kok / "goruntu").rglob("s1.png"))
     # Sayfa görüntüsü, OCR yazısı altında açılır (arama ve metin aynı kalır).
     assert bolum2.index("<figure") < bolum2.index('<details class="ocr-metni">') < bolum2.index("TCMB Net Döviz")
     assert go.gorunumu_onar(yeni, yeni_sayfalar, kok / pdf_yolu, kok)[2] == 0  # ikinci kez dokunmaz
@@ -408,7 +375,7 @@ def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):
         s.commit()
         icerik = k.icerik
         assert go.gerekli_mi(s)
-        assert go.onar(s, kok) == {"belge": 1, "sayfa": 1, "pdf_yok": 0}
+        assert go.onar(s, kok) == {"belge": 1, "sayfa": 2, "pdf_yok": 0}
         ko = s.get(KayitOkumasi, k.id)
         assert ko.sayfalar[1]["yontem"] == "ocr_goruntu" and s.get(Kayit, k.id).icerik == icerik
         assert not go.gerekli_mi(s)
@@ -438,7 +405,7 @@ Kaynak: IMF Dünya Ekonomik Görünüm Raporu Ekim 2025"""
     gorunum, sayfalar, pdf_yolu = _eski_okuma(kok)
     gorunum = gorunum.replace(html_okuma.duz_metinden_gorunum(GRAFIK_TABLO), html_okuma.duz_metinden_gorunum(tablo))
     _, yeni, n = go.gorunumu_onar(gorunum, sayfalar, kok / pdf_yolu, kok)
-    assert n == 1 and yeni[1]["yontem"] == "ocr_goruntu" and pdf_okuma.TABLO_UYARISI in yeni[1]["uyari"]
+    assert n == 2 and yeni[1]["yontem"] == "ocr_goruntu" and pdf_okuma.TABLO_UYARISI in yeni[1]["uyari"]
 
 
 @pytest.mark.parametrize("satir,beklenen", [
@@ -462,3 +429,25 @@ def test_basligi_olan_taranmis_sayfa_goruntuyle():
     yazi = ("Tarımda ise sürdürülebilir büyümeye katkının uzun dönem eğilimleriyle uyumlu şekilde gerçekleşmesi "
             "beklenmektedir.\n" * 15 + "GRAFİK I: 1- Sektörel Büyüme Hızları\n10\n8\n6 5,0\n2023 2024 2025(1 2026(2)")
     assert pdf_okuma.ocr_sinifi(yazi) == ("ocr_goruntu", pdf_okuma.BASLIK_UYARISI)
+
+
+def test_taranmis_sayfa_goruntusu_ilk_acilista_cizilir(engine, tmp_path):
+    """Düz yazı sayfasının görüntüsü panel istediğinde saklı PDF'ten çizilir; uydurma adres çizilmez."""
+    from mevzuat import arsiv, gorunum_onarimi as go
+
+    kok = tmp_path / "arsiv"
+    gorunum, sayfalar, pdf_yolu = _eski_okuma(kok)
+    with Session(engine) as s:
+        k = _kayit(s)
+        s.add(KayitOkumasi(kayit_id=k.id, okundu=datetime(2026, 11, 29), okuyucu_surumu=1, okuma="ocr",
+                           gorunum=gorunum, sayfalar=sayfalar, pdf_yolu=pdf_yolu, ekler=[], resimler=[], kusurlar=[]))
+        s.commit()
+        go.onar(s, kok)
+        yol = f"{go._klasor(kok / pdf_yolu)}/s1.png"
+        assert arsiv.goruntu_bul(yol, kok) is None
+        tam = arsiv.goruntu_bul_ya_da_ciz(s, yol, kok)
+        assert tam is not None and tam.read_bytes()[:4] == bytes([0x89, 0x50, 0x4E, 0x47])
+        assert arsiv.goruntu_bul_ya_da_ciz(s, "goruntu/0123456789abcdef/s1.png", kok) is None  # böyle PDF yok
+        assert arsiv.goruntu_bul_ya_da_ciz(s, f"{go._klasor(kok / pdf_yolu)}/s99.png", kok) is None  # sayfa yok
+        # Tam sayfa tarama görüntüsü maile girmez; tablo sayfasınınki girer.
+        assert [p["tur"] for p in kayit_okuma.parcalar(s.get(KayitOkumasi, k.id))] == ["goruntu"]

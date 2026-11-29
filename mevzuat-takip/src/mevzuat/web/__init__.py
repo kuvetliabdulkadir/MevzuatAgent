@@ -1351,7 +1351,8 @@ def uygulama_olustur(
     def arsiv_goruntu(request: Request, yol: str):
         with Oturum() as db:
             giris_gerekli(request, db)
-        tam = arsiv.goruntu_bul(yol)
+            # Taranmış düz yazı sayfasının görüntüsü ilk istendiğinde saklı PDF'ten çizilir.
+            tam = arsiv.goruntu_bul_ya_da_ciz(db, yol)
         if tam is None:
             raise HTTPException(404, "Görüntü yok.")
         cevap = FileResponse(tam, media_type="image/png")

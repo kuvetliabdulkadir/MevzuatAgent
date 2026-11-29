@@ -240,6 +240,8 @@
 .arsiv-metin td p, .arsiv-metin th p { margin: 0; text-align: left; text-indent: 0; }
 .arsiv-metin figure { margin: 0.8em 0; text-align: center; }
 .arsiv-metin img { max-width: 100%; height: auto; border: 1px solid #e7e5e4; cursor: zoom-in; display: inline-block; }
+/* Taranmış sayfanın görüntüsü ilk açılışta çizilir: yüklenmeden önce A4 kadar yer tutar ki sadece ekrandakiler istensin. */
+.arsiv-metin figure.tarama img { width: 100%; aspect-ratio: auto 210 / 297; background: #f5f5f4; }
 .arsiv-metin .sayfa { border-top: 1px dashed #d6d3d1; padding-top: 0.4em; margin-top: 1em; }
 .arsiv-metin .sayfa:first-child { border-top: 0; margin-top: 0; }
 .arsiv-metin .sayfa-no { font-family: system-ui, sans-serif; font-size: 11px; color: #a8a29e; text-align: right; margin: 0; }

@@ -988,6 +988,35 @@ def goruntu_bul(yol: str, klasor: Path | None = None) -> Path | None:
     return _guvenli_yol(klasor, yol)
 
 
+_SAYFA_GORUNTUSU = re.compile(r"goruntu/([0-9a-f]{16})/s(\d+)\.png")
+
+
+def goruntu_bul_ya_da_ciz(session: Session, yol: str, klasor: Path | None = None) -> Path | None:
+    """Sayfa görüntüsü; taranmış düz yazı sayfasınınki (pdf_okuma.tarama_gorunumu) ilk istendiğinde saklı PDF'ten
+    çizilir. Klasör adı PDF'in özetinin ilk 16 hanesi, PDF arşiv sürümlerinde ya da rapor okumalarında kayıtlı olmalı."""
+    from mevzuat.db import KayitOkumasi
+    from mevzuat.pdf_okuma import sayfayi_ciz
+
+    if (tam := goruntu_bul(yol, klasor)) is not None:
+        return tam
+    m = _SAYFA_GORUNTUSU.fullmatch(yol or "")
+    if m is None:
+        return None
+    desen = f"%/{m.group(1)}\\_%"
+    pdf = (session.scalar(select(ArsivSurumu.pdf_yolu).where(ArsivSurumu.pdf_yolu.like(desen, escape="\\")).limit(1))
+           or session.scalar(select(KayitOkumasi.pdf_yolu).where(KayitOkumasi.pdf_yolu.like(desen, escape="\\")).limit(1)))
+    kaynak = _guvenli_yol(klasor, pdf) if pdf else None
+    kok = (klasor or arsiv_klasoru()).resolve()
+    if kaynak is None or not 1 <= int(m.group(2)) <= 5000:
+        return None
+    try:
+        sayfayi_ciz(kaynak, int(m.group(2)), kok / yol)
+    except Exception:
+        log.exception("Sayfa görüntüsü çizilemedi: %s", yol)
+        return None
+    return goruntu_bul(yol, klasor)
+
+
 # Bir sürümün PDF'i: "site" sitenin PDF'i (asıl ya da üretilen), "metin" metnin okunduğu PDF.
 def surum_pdf(session: Session, anahtar: str, surum_no: int | None, tur: str = "site",
               klasor: Path | None = None) -> tuple[Path, str] | None:
