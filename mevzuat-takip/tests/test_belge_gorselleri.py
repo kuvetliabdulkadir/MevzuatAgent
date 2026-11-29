@@ -148,7 +148,10 @@ def test_rapora_girenler_arsivde_arsiv_kaydi_gibi(engine):
     with Session(engine) as s:
         k = _kayit(s, sayi=33444)
         kayit_belgesi.sakla(s, k, veri, {0: "temiz"})
-        _kayit(s, dis_id="x2", url="https://ornek.gov.tr/x2", baslik="Başka Duyuru", tur="Duyuru", sayi=None,
+        # Arşive girmeyenler: kurum duyurusu ve dağıtımdan çıkarılan kalem.
+        _kayit(s, dis_id="x5", url="https://ornek.gov.tr/x5", baslik="Gümüş Duyurusu", tur="Duyuru", sayi=None)
+        _kayit(s, dis_id="x7", url="https://ornek.gov.tr/x7", baslik="Çıkarılan Gümüş Kararı", sayi=1, haric=True)
+        _kayit(s, dis_id="x2", url="https://ornek.gov.tr/x2", baslik="Başka Tebliğ", tur="TEBLİĞLER", sayi=33440,
                icerik="altın ve gümüş", eslesmeler={"Kuyum": ["altın (içerikte)"]}, icerik_durumu="TAMAM",
                yayin_tarihi=date(2026, 11, 27))
         _kayit(s, dis_id="x3", url="https://ornek.gov.tr/x3", baslik="Raporlanmamış", rapor_id=None)
@@ -205,7 +208,17 @@ def test_rapora_girenler_arsivde_arsiv_kaydi_gibi(engine):
     asil = c.get("/panel/api/arsiv/mevzuat/7.5.20934").json()
     assert [x["anahtar"] for x in asil["rg_degisiklikleri"]] == [f"rapor.{yon_id}"]
     assert c.get("/panel/api/arsiv/mevzuat/rapor.999").status_code == 404
-    assert c.get("/panel/api/arsiv/durum").json()["ek_turler"][0]["kod"] == "Duyuru"
+    assert [t["kod"] for t in c.get("/panel/api/arsiv/durum").json()["ek_turler"]] == ["RgDiger"]
+    # Günlük takip: RG'de değişikliği yayımlanan asıl mevzuat, değişiklik sürümü gelene kadar her gün kontrol edilir.
+    from mevzuat import rapor_arsivi
+    from mevzuat.db import ArsivSurumu
+    with Session(engine) as s:
+        assert rapor_arsivi.takip_edilecekler(s, date(2026, 10, 20)) == {"7.5.20934"}
+        assert rapor_arsivi.takip_edilecekler(s, date(2026, 12, 20)) == set()  # 30 gün geçti
+        s.add(ArsivSurumu(anahtar="7.5.20934", surum_no=2, cekildi=datetime(2026, 10, 15), ozet="0" * 64, metin="x",
+                          okuma="html", surum_turu="degisiklik"))
+        s.commit()
+        assert rapor_arsivi.takip_edilecekler(s, date(2026, 10, 20)) == set()  # site metni güncelledi, v2 var
     # Rapor penceresi de görselleri ve belge kopyasını verir.
     kalem = next(x for x in c.get("/panel/api/raporlar/38").json()["kalemler"] if x["id"] == kayit_id)
     assert len(kalem["gorseller"]) == 2 and kalem["belge_var"]

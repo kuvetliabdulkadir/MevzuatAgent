@@ -7,25 +7,28 @@ kayitlar tablosunda durur. Burada rapora girmiş (rapor_id dolu) kayıtlar arşi
 kalkma sayımı ve teslim kontrolü bunları görmez.
 
 Tür, kaydın türünden çıkar (siteye özel kural yok): yönetmelik → Yönetmelik, tebliğ → Tebliğ, Cumhurbaşkanı kararı →
-CB Kararı ...; duyurular "Duyuru", kalanlar (kurul/yargı kararı, andlaşma, ilan) "Diğer RG belgeleri" gibi ek türler.
+CB Kararı ...; kalanlar (kurul/yargı kararı, andlaşma, ilan) "Diğer RG belgeleri". Arşive sadece mevzuat girer (karar
+2026-11-29): kurum duyuruları ve dağıtımdan çıkarılan kalemler arşivde görünmez. Raporun reddedilmesi kalemi
+arşivden çıkarmaz (ret başka nedenle de olabilir; içindeki mevzuat yine mevzuattır).
 Değişiklik metni ("X Yönetmeliğinde Değişiklik Yapılmasına Dair Yönetmelik") başlığından arşivdeki X'e bağlanır.
 """
 
 import html as html_lib
 import re
 import time
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
-from mevzuat.db import ArsivMevzuat, Kayit, KayitBelgesi, KayitGorseli
+from mevzuat.db import ArsivMevzuat, ArsivSurumu, Kayit, KayitBelgesi, KayitGorseli
 from mevzuat.filtre import tr_kucuk
 from mevzuat import turkce_ek
 
 ONEK = "rapor."
 # Arşivin kendi türlerine (arsiv.TURLER) ek olarak bu belgeler için iki tür.
-EK_TURLER = {"Duyuru": "Duyuru", "RgDiger": "Diğer RG belgeleri (kurul ve yargı kararları, andlaşmalar, ilanlar)"}
+EK_TURLER = {"RgDiger": "Diğer RG belgeleri (kurul ve yargı kararları, andlaşmalar, ilanlar)"}
+DUYURU = "Duyuru"  # arşive girmez
 
 # Kaydın tür adından arşiv türüne (sıra önemli: "cumhurbaşkanı kararnamesi" "karar"dan önce).
 _TUR_KURALLARI = (
@@ -77,14 +80,15 @@ def _arsivde_olanlar(session: Session, kayitlar: list[Kayit]) -> set[int]:
 
 def kayitlar(session: Session, tur: str = "", konu: str = "", icerikli: bool = False) -> list[Kayit]:
     """Arşivde gösterilecek rapor belgeleri, yeniden eskiye. `konu` "*" ise herhangi bir konuyla eşleşenler."""
-    q = select(Kayit).where(Kayit.rapor_id.is_not(None))
+    q = select(Kayit).where(Kayit.rapor_id.is_not(None), Kayit.haric.is_(False))
     if not icerikli:
         q = q.options(defer(Kayit.icerik))
     hepsi = list(session.scalars(q.order_by(Kayit.yayin_tarihi.desc(), Kayit.id.desc())))
     arsivde = _arsivde_olanlar(session, hepsi)
     sonuc = []
     for k in hepsi:
-        if k.id in arsivde or (tur and tur_kodu(k) != tur):
+        kod = tur_kodu(k)
+        if k.id in arsivde or kod == DUYURU or (tur and kod != tur):
             continue
         if konu and not (k.eslesmeler and (konu == "*" or konu in k.eslesmeler)):
             continue
@@ -142,6 +146,26 @@ def degistirdigi(session: Session, baslik: str) -> dict | None:
         return None
     _, _, a, ad = min(adaylar)  # yürürlükte olan, en yeni
     return {"anahtar": a, "ad": ad}
+
+
+def takip_edilecekler(session: Session, bugun: date, gun: int = 30) -> set[str]:
+    """Son `gun` günde Resmî Gazete'de değişikliği yayımlanan, ilgili bulunan ve o tarihten beri arşivde değişiklik
+    sürümü olmayan asıl mevzuat. Günlük takip bunları her gün yeniden çeker: site metni güncelleyince v2 olur.
+    Sitenin "bugün güncellenenler" listesine güvenmek gerekmez."""
+    from datetime import timedelta
+    q = (select(Kayit.baslik, Kayit.yayin_tarihi).where(Kayit.ilgili.is_(True), Kayit.haric.is_(False),
+                                                        Kayit.sayi.is_not(None),
+                                                        Kayit.yayin_tarihi >= bugun - timedelta(days=gun)))
+    sonuc = set()
+    for baslik, tarih in session.execute(q):
+        if (d := degistirdigi(session, baslik)) is None:
+            continue
+        guncel = session.scalar(select(ArsivSurumu.id).where(
+            ArsivSurumu.anahtar == d["anahtar"], ArsivSurumu.surum_turu == "degisiklik",
+            ArsivSurumu.cekildi >= datetime.combine(tarih, datetime.min.time())).limit(1))
+        if guncel is None:
+            sonuc.add(d["anahtar"])
+    return sonuc
 
 
 def degisiklikleri(session: Session, arsiv_anahtari: str) -> list[dict]:

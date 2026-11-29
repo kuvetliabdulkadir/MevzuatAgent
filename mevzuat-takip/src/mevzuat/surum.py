@@ -632,6 +632,10 @@ def takip_et(
     for i in izlenenler.values():
         if i.son_kontrol is None or simdi - i.son_kontrol >= KONTROL_ARALIGI:
             bakilacak.setdefault(i.anahtar, None)
+    # Resmî Gazete'de değişikliği yayımlanan asıl mevzuat, site metni güncelleyene kadar her gün (en fazla 30 gün).
+    from mevzuat import rapor_arsivi
+    for anahtar in rapor_arsivi.takip_edilecekler(session, bugun):
+        bakilacak.setdefault(anahtar, None)
 
     klasor = klasor or arsiv.arsiv_klasoru()
     klasor.mkdir(parents=True, exist_ok=True)
