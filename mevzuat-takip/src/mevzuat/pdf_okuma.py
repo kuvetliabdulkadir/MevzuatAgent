@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pdfplumber
 import pypdfium2
+from PIL import Image
 
 from mevzuat import html_okuma, metin_duzen as md, ocr
 
@@ -219,6 +220,7 @@ def okunamayan_bolgeler(satirlar: list[str]) -> list[tuple[int, int]]:
 CIZGI_EN_AZ = 0.25    # yatay çizgi: sayfa genişliğinin en az bu kadarı kesintisiz koyu
 CIZGI_ARALIGI = 0.05  # aynı tablonun ardışık çizgileri arasında en fazla (satır %2-3,3, iki tablo arası %7,8; 2026-11-30)
 TABLO_CIZGISI = 3     # en az bu kadar yatay çizgi: tablo (iki satır); tek çizgi altı çizili yazı ya da imza çizgisidir
+DIKEY_EN_AZ = 0.06    # dikey çerçeve çizgisi: sayfa yüksekliğinin en az bu kadarı kesintisiz koyu
 
 
 def cizgili_tablolar(gorsel) -> list[tuple[float, float]]:
@@ -243,7 +245,37 @@ def cizgili_tablolar(gorsel) -> list[tuple[float, float]]:
         if len(grup) >= TABLO_CIZGISI:
             tablolar.append((grup[0] / yuk, grup[-1] / yuk))
         grup = [y]
-    return tablolar
+    # Dikey çerçeve çizgisi: satırları uzun tabloda (BM yaptırım listesi, pasaport satırı sayfanın %15'i) yatay çizgiler
+    # arası CIZGI_ARALIGI'nı aşar; dikey çizginin boyu tablonun tamamıdır. Uzunluğunun içinde en az iki yatay çizgi
+    # olmalı (kenar çizgisi, kutu içindeki dikey çizgi tablo değil).
+    dik = g.transpose(Image.Transpose.TRANSPOSE)  # sütunlar satır olur: x. satır, içinde y sırasıyla
+    dveri = dik.tobytes()
+    for x in range(gen):
+        sutun = dveri[x * yuk:(x + 1) * yuk]
+        bas, uzun = _en_uzun_kosu(sutun)
+        if uzun < DIKEY_EN_AZ * yuk:
+            continue
+        ust, alt = bas, bas + uzun
+        if sum(1 for c in cizgiler if ust - 3 <= c <= alt + 3) >= 2:
+            tablolar.append((ust / yuk, alt / yuk))
+    tablolar.sort()
+    birlesik: list[list[float]] = []
+    for ust, alt in tablolar:  # üst üste binen aralıklar tek tablo
+        if birlesik and ust <= birlesik[-1][1] + 0.005:
+            birlesik[-1][1] = max(birlesik[-1][1], alt)
+        else:
+            birlesik.append([ust, alt])
+    return [(u, a) for u, a in birlesik]
+
+
+def _en_uzun_kosu(veri: bytes) -> tuple[int, int]:
+    """Koyu (255) piksellerin en uzun kesintisiz koşusu: (başı, uzunluğu)."""
+    en, bas, yer = 0, 0, 0
+    for parca in veri.split(b"\x00"):
+        if len(parca) > en:
+            en, bas = len(parca), yer
+        yer += len(parca) + 1
+    return bas, en
 
 
 def duzenli_gorunum(duzen: dict, kes=None, tablolar: list[tuple[float, float]] = ()) -> str:
