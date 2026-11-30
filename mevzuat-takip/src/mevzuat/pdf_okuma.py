@@ -392,9 +392,11 @@ class _Onbellek:
             gecici.replace(self.yol)
 
 
-def _render(pdf: pypdfium2.PdfDocument, i: int, hedef: Path, dpi: int) -> None:
+def _render(pdf: pypdfium2.PdfDocument, i: int, hedef: Path, dpi: int, donme: int = 0) -> None:
     hedef.parent.mkdir(parents=True, exist_ok=True)
     gorsel = pdf[i].render(scale=dpi / 72).to_pil()
+    if donme:  # yan ya da ters taranmış sayfa düz gösterilir (ocr.goruntu_oku)
+        gorsel = gorsel.rotate(-donme, expand=True)
     gorsel.save(hedef, format="PNG", optimize=True)
 
 
@@ -702,6 +704,13 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
                     goruntu_pdf = goruntu_pdf or pypdfium2.PdfDocument(str(o.pdf_yolu))
                     try:
                         g = goruntu_pdf[i].render(scale=GORUNTU_DPI / 72).to_pil()
+                        if donme := o.duzen[i].get("donme"):
+                            # Yan/ters taranmış sayfa: satır yerleri düzeltilmiş görüntüye göre; sayfanın aslı da düz
+                            # çizilir (ilk açılışta çizilen dönük olurdu).
+                            g = g.rotate(-donme, expand=True)
+                            bilgi["donme"] = donme
+                            (o.kok / o.goruntu_yolu(i)).parent.mkdir(parents=True, exist_ok=True)
+                            g.save(o.kok / o.goruntu_yolu(i), format="PNG", optimize=True)
                         kes, tablolar = _bolge_kesici(o, g, i), cizgili_tablolar(g)
                     except Exception:
                         log.exception("Sayfa görüntüsü çizilemedi: s. %s", i + 1)
@@ -714,8 +723,10 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
             yol = o.goruntu_yolu(i)
             if not (o.kok / yol).exists():
                 goruntu_pdf = goruntu_pdf or pypdfium2.PdfDocument(str(o.pdf_yolu))
-                _render(goruntu_pdf, i, o.kok / yol, GORUNTU_DPI)
+                _render(goruntu_pdf, i, o.kok / yol, GORUNTU_DPI, (o.duzen.get(i) or {}).get("donme", 0))
             bilgi["goruntu"] = yol
+            if donme := (o.duzen.get(i) or {}).get("donme"):
+                bilgi["donme"] = donme
             resim = _goruntu_html(yol, f"s. {i + 1}")
             if sinif == "gorsel":
                 o.arama[i] = sonuc

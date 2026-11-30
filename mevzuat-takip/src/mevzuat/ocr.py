@@ -17,6 +17,8 @@ Ayar olarak MEVZUAT_TESSERACT çalıştırılabilir dosyayı, MEVZUAT_TESSDATA d
 import logging
 # os.environ, ortam değişkenlerini (.env'deki ayarları) okumak için.
 import os
+# re, Tesseract'ın yön çıktısını ("Rotate: 90") okumak için.
+import re
 # shutil.which, bir programın bilgisayarda kurulu olup olmadığını ve yerini bulur.
 import shutil
 # subprocess, başka bir programı (Tesseract) çalıştırıp çıktısını almak için.
@@ -86,6 +88,64 @@ class OcrHatasi(RuntimeError):
 # `duzen` verilirse aynı okumada satırların sayfadaki yeri de alınır (tsv); dönüş (metin, satir_duzeni(...)) olur.
 def goruntu_oku(goruntu: Path, zaman_asimi: int = SAYFA_ZAMAN_ASIMI, tek_cekirdek: bool = False,
                 duzen: bool = False) -> str | tuple[str, dict | None]:
+    """`duzen` verilirse yan ya da ters taranmış sayfa da okunur: ilk okuma kötüyse (yon_gerekli) sayfanın yönü bulunur,
+    görüntü düzeltilip yeniden okunur; daha iyiyse o alınır ve satır düzenine "donme" (derece) yazılır. Sayfa
+    görüntüsü ve kesimler aynı dönmeyle çizilir (pdf_okuma)."""
+    metin_yer = _goruntu_oku(goruntu, zaman_asimi, tek_cekirdek, duzen)
+    if not duzen or not yon_gerekli(metin_yer[0]):
+        return metin_yer
+    donme = yon_bul(goruntu, zaman_asimi, tek_cekirdek)
+    if not donme:
+        if metin_yer[1] is not None:
+            metin_yer[1]["donme"] = 0  # yöne bakıldı, düz (önbellekteki sayfa yeniden denenmez)
+        return metin_yer
+    from PIL import Image
+    duz = goruntu.with_name(goruntu.stem + "-duz.png")
+    try:
+        with Image.open(goruntu) as g:
+            g.rotate(-donme, expand=True).save(duz)
+        metin, yer = _goruntu_oku(duz, zaman_asimi, tek_cekirdek, True)
+    finally:
+        duz.unlink(missing_ok=True)
+    from mevzuat import metin_duzen as md
+    if md.cop_orani(metin)[0] >= md.cop_orani(metin_yer[0])[0] and len(metin) <= len(metin_yer[0]):
+        return metin_yer
+    if yer is not None:
+        yer["donme"] = donme
+    return metin, yer
+
+
+YON_COP = 0.3        # ilk okumada bu kadar anlamsız parça varsa ya da
+YON_AZ_KELIME = 30   # bu kadardan az kelime çıktıysa sayfanın yönüne bakılır (yan/ters taranmış sayfa)
+YON_GUVEN = 2.0      # Tesseract'ın yön güveni bundan azsa sayfa döndürülmez
+
+
+def yon_gerekli(metin: str) -> bool:
+    from mevzuat import metin_duzen as md
+    cop, parca = md.cop_orani(metin)
+    return parca < YON_AZ_KELIME or cop >= YON_COP
+
+
+def yon_bul(goruntu: Path, zaman_asimi: int = SAYFA_ZAMAN_ASIMI, tek_cekirdek: bool = False) -> int:
+    """Sayfayı düz okumak için gereken dönme (0, 90, 180, 270; PIL'de rotate(-dönme)). Bulunamazsa 0."""
+    komut = [tesseract_yolu(), str(goruntu), "stdout", "--psm", "0", "-l", "osd"]
+    if tessdata := os.environ.get("MEVZUAT_TESSDATA"):
+        komut += ["--tessdata-dir", tessdata]
+    ortam = {**os.environ, "OMP_THREAD_LIMIT": "1"} if tek_cekirdek else None
+    try:
+        sonuc = subprocess.run(komut, capture_output=True, timeout=zaman_asimi, env=ortam)
+    except subprocess.TimeoutExpired:
+        return 0
+    cikti = sonuc.stdout.decode("utf-8", "replace")
+    try:
+        donme = int(re.search(r"Rotate:\s*(\d+)", cikti).group(1))
+        guven = float(re.search(r"Orientation confidence:\s*([\d.]+)", cikti).group(1))
+    except (AttributeError, ValueError):
+        return 0  # yazı çok az, yön bulunamadı
+    return donme % 360 if guven >= YON_GUVEN and donme % 360 in (90, 180, 270) else 0
+
+
+def _goruntu_oku(goruntu: Path, zaman_asimi: int, tek_cekirdek: bool, duzen: bool):
     ortam = {**os.environ, "OMP_THREAD_LIMIT": "1"} if tek_cekirdek else None
     taban = goruntu.with_name(goruntu.stem + "-ocr")
     # "txt tsv" ayar dosyaları her tessdata klasöründe yok (MEVZUAT_TESSDATA), aynı ayarlar -c ile verilir.

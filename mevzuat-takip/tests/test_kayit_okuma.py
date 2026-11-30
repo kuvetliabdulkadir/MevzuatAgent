@@ -464,6 +464,32 @@ def test_okunamayan_bolge_ve_cizgili_tablo_goruntu_olarak_kesilir():
     assert not pdf_okuma._okunamaz_satir("E.2015/41, K.2017/98, 4/5/2017, $ 182; E.2019/110, K.2021/85, 11/11/2021, $ 21;")
 
 
+def test_yan_taranmis_sayfa_dondurulup_okunur(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from mevzuat import ocr
+    sayfa = tmp_path / "s.png"
+    Image.new("RGB", (300, 200), "white").save(sayfa)
+    okunan = []
+    duz = ("Bu Yönetmeliğin amacı, kurum ve kuruluşların görev ve yetkilerine ilişkin usul ve esasları belirlemektir. "
+           * 4)
+
+    def oku(g, zaman, tek, duzen):
+        with Image.open(g) as r:
+            okunan.append(r.size)
+        return (duz, {"g": 200, "y": 300, "s": []}) if len(okunan) > 1 else ("ıııı ŞŞ ççç", {"g": 300, "y": 200, "s": []})
+
+    monkeypatch.setattr(ocr, "_goruntu_oku", oku)
+    monkeypatch.setattr(ocr, "yon_bul", lambda *a: 90)
+    metin, yer = ocr.goruntu_oku(sayfa, duzen=True)
+    assert metin == duz and yer["donme"] == 90 and okunan == [(300, 200), (200, 300)]
+    # Düz okunmuş iyi sayfada yöne bakılmaz.
+    okunan.clear()
+    monkeypatch.setattr(ocr, "_goruntu_oku", lambda *a: (duz, None))
+    monkeypatch.setattr(ocr, "yon_bul", lambda *a: (_ for _ in ()).throw(AssertionError("yöne bakılmamalı")))
+    assert ocr.goruntu_oku(sayfa, duzen=True) == (duz, None)
+
+
 def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):
     from mevzuat import gorunum_onarimi as go
 
