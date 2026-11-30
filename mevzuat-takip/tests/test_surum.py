@@ -23,6 +23,7 @@ from mevzuat.db import (
 )
 from mevzuat.filtre import konulari_yukle
 from mevzuat.surum import IzlenenTanim
+from test_arsiv import METINLI_PDF
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -70,6 +71,8 @@ class SahteMevzuatGov:
         self.istekler.append(str(request.url))
         if request.url.path == "/":
             return httpx.Response(200, text=self.guncellenenler)
+        if request.url.path.startswith("/MevzuatMetin/"):
+            return httpx.Response(200, content=METINLI_PDF, headers={"content-type": "application/pdf"})
         p = request.url.params
         return httpx.Response(200, text=self.metinler.get(surum.anahtar(p["MevzuatTur"], p["MevzuatTertip"], p["MevzuatNo"]), ""))
 
@@ -226,7 +229,9 @@ def test_arsivdeki_v1_ilk_degisiklikte_karsilastirilir(session, konular):
     _arsive_v1(session, site)
     site.metinler[KUYUM] = _degistir(KUYUM_HTML)
     sonuc = _calistir(session, site, konular)
-    assert sonuc["degisen"] == 1 and sonuc["taban"] == 0
+    # Taban yalnız listedeki PDF'li yeni yayınlar (aynı gün çekilen ilk sürümleri); kuyum yönetmeliği v1↔v2 farkıdır.
+    pdfli = sum(g.sadece_pdf for g in surum.parse_guncellenenler(GUNCELLENENLER))
+    assert sonuc["degisen"] == 1 and sonuc["taban"] == pdfli
 
     assert [(s.surum_no, s.surum_turu) for s in _surumler(session)] == [(1, "ilk"), (2, "degisiklik")]
     kayit = session.scalar(select(Kayit))
@@ -294,13 +299,14 @@ def test_takipte_olmayan_degisiklik_konuya_uyarsa_rapora_girer(session, konular)
     assert any(k.endswith("(değişiklikte)") for k in kayit.eslesmeler["Kıymetli madenler ve kuyumculuk"])
 
 
-def test_arsivde_olmayan_mevzuat_acilir_pdf_haftalik_ise_kalir(session, konular):
+def test_arsivde_olmayan_mevzuat_acilir_pdfli_yeni_yayin_ayni_gun_cekilir(session, konular):
     site = SahteMevzuatGov({KUYUM: KUYUM_HTML})
-    _calistir(session, site, konular)
+    sonuc = _calistir(session, site, konular)
     karar = session.get(ArsivMevzuat, "20.5.11822")  # sadece PDF, yeni yayın
-    assert karar is not None and karar.bicim == "pdf" and karar.durum == "BEKLIYOR"
+    assert karar is not None and karar.bicim == "pdf" and karar.surum_sayisi == 1
     assert karar.tur == "CumhurbaskaniKararlari" and karar.url.endswith("/MevzuatMetin/20.5.11822.pdf")
-    assert not any("20.5.11822" in u for u in site.istekler)
+    assert any("/MevzuatMetin/20.5.11822.pdf" in u for u in site.istekler)
+    assert sonuc["arsive_eklenen"] == 0 and sonuc["hata"] == 0
     otv = session.get(ArsivMevzuat, "1.5.4760")
     assert otv.tur == "Kanun" and otv.bicim == "html"
 
@@ -449,12 +455,12 @@ def test_rapor_degisiklikleri_isaretli_ve_kacisli(session, konular):
     assert "<b>siciline</b>" not in mail.html  # kaynaktan gelen HTML kaçışlanır
 
 
-def test_pdfli_yeni_yayin_ertesi_gun_de_cekilmez(session, konular):
+def test_pdfli_yeni_yayin_ertesi_gun_ayni_kalir(session, konular):
     site = SahteMevzuatGov({KUYUM: KUYUM_HTML})
     _calistir(session, site, konular)
     _calistir(session, site, konular, simdi=SIMDI + timedelta(days=1))
-    assert not any("/MevzuatMetin/" in u for u in site.istekler)
-    assert session.get(ArsivMevzuat, "20.5.11822").durum == "BEKLIYOR"
+    karar = session.get(ArsivMevzuat, "20.5.11822")
+    assert karar.surum_sayisi == 1 and karar.durum == "TAMAM"
 
 
 # --- arşiv listesinde sürüm süzgeci ve rapordan arşive geçiş -------------------------------------------

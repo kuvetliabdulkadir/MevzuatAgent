@@ -530,8 +530,7 @@ class _Baglam:
 # Bir mevzuatı arşive çeker, değiştiyse önceki arşiv sürümüyle karşılaştırır. Sonuç sayacın anahtarı.
 def _arsivle_karsilastir(b: _Baglam, anahtar_: str, g: Guncellenen | None, izlenen: IzlenenMevzuat | None) -> str:
     """Sonuçlar: taban (arşive ilk sürüm), degisen (rapor kaydı açıldı), ilgisiz_degisen (değişti ama hiçbir konuya
-    uymuyor), ayni, okuma_duzeltmesi (kaynak aynı, rapor yok, karar 19), sitede_yok, arsive_eklenen (PDF'li yeni
-    yayın, metni haftalık işte), atlandi (tür tanınmadı), hata."""
+    uymuyor), ayni, okuma_duzeltmesi (kaynak aynı, rapor yok, karar 19), sitede_yok, atlandi (tür tanınmadı), hata."""
     from mevzuat import arsiv, arsiv_cekim
 
     s = b.session
@@ -541,10 +540,7 @@ def _arsivle_karsilastir(b: _Baglam, anahtar_: str, g: Guncellenen | None, izlen
         if m is None:
             log.warning("Arşivde yok ve türü tanınmadı, atlandı: %s", anahtar_)
             return "atlandi"
-    # Cumhurbaşkanı kararları gibi PDF'li yeni yayınlarda OCR uzun sürebilir; henüz hiç sürümü yoksa metni haftalık
-    # liste işi alır (liste ertesi gün de aynı yeni yayınları gösteriyor).
-    if m.bicim == "pdf" and not m.surum_sayisi:
-        return "arsive_eklenen"
+    # Cumhurbaşkanı kararları gibi PDF'li yeni yayınların metni de aynı gün çekilir (gerekirse OCR ile).
     onceki = _son_surum(s, anahtar_)
     onceki_no, onceki_metin = (onceki.surum_no, onceki.metin) if onceki else (0, None)
     try:
