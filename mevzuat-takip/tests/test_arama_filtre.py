@@ -148,6 +148,17 @@ def test_arama_ek_kurali_ifade_ve_vurgu(engine):
         assert arama.ara(s, "  ")["toplam"] == 0
 
 
+def test_aday_siniri_asilinca_baslikta_gecen_once_gelir(engine, monkeypatch):
+    with Session(engine) as s:
+        arama.dizini_kur(s)
+        monkeypatch.setattr(arama, "ADAY_SINIRI", 1)
+        # "madde" her mevzuatta geçer; sınır 1 iken başlığında "kuyum" geçenin maddesi alınmalı.
+        satirlar, eksik = arama._aday_satirlar(s, ["madde"], "", "", {"9.5.1"})
+        assert eksik and [r[0] for r in satirlar] == ["9.5.1"]
+        r = arama.ara(s, "yönetmelik")
+        assert r["eksik"] and r["toplam"] >= 1
+
+
 def test_konulari_uygula_liste_ve_imza(engine):
     with Session(engine) as s:
         from mevzuat.tanimlar import konulari_oku

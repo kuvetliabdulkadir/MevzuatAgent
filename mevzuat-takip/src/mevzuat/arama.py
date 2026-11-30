@@ -125,8 +125,10 @@ def _vurgula(ozgun: str, normal: str, yerler: list[tuple[int, int]]) -> str:
     return ("…" if bas else "") + "".join(parcalar) + ("…" if son < len(ozgun) else "")
 
 
-def _aday_satirlar(session: Session, terimler: list[str], tur: str, konu: str) -> tuple[list, bool]:
-    """Veritabanından aday madde satırları (anahtar, bölüm, sıra, normal metin, özgün metin) ve sınırın aşılıp aşılmadığı."""
+def _aday_satirlar(session: Session, terimler: list[str], tur: str, konu: str,
+                   oncelikli: set[str] = frozenset()) -> tuple[list, bool]:
+    """Veritabanından aday madde satırları (anahtar, bölüm, sıra, normal metin, özgün metin) ve sınırın aşılıp aşılmadığı.
+    Sınır aşılırsa önce `oncelikli` mevzuatın (başlığında geçenler, listenin başında gösterilir) maddeleri alınır."""
     q = select(ArsivArama.anahtar, ArsivArama.bolum, ArsivArama.sira, ArsivArama.metin, ArsivArama.ozgun)
     if (kosul := _aday_kosulu(session, terimler)) is not None:
         q = q.where(kosul)
@@ -138,7 +140,13 @@ def _aday_satirlar(session: Session, terimler: list[str], tur: str, konu: str) -
             q = q.join(ArsivKonu, and_(ArsivKonu.anahtar == ArsivArama.anahtar, ArsivKonu.konu == konu,
                                        ArsivKonu.ilgili.is_(True)))
     satirlar = session.execute(q.limit(ADAY_SINIRI + 1)).all()
-    return satirlar[:ADAY_SINIRI], len(satirlar) > ADAY_SINIRI
+    if len(satirlar) <= ADAY_SINIRI:
+        return satirlar, False
+    if not oncelikli:
+        return satirlar[:ADAY_SINIRI], True
+    once = session.execute(q.where(ArsivArama.anahtar.in_(oncelikli)).limit(ADAY_SINIRI)).all()
+    kalan = session.execute(q.where(ArsivArama.anahtar.not_in(oncelikli)).limit(ADAY_SINIRI - len(once))).all()         if len(once) < ADAY_SINIRI else []
+    return once + kalan, True
 
 
 def _maddelerde_bul(adaylar: list, terimler: list[str]) -> dict[str, list[dict]]:
@@ -149,9 +157,16 @@ def _maddelerde_bul(adaylar: list, terimler: list[str]) -> dict[str, list[dict]]
         if not all(yerler):
             continue
         hepsi = [y for liste in yerler for y in liste]
+        # Vurgu burada yapılmaz, sadece gösterilecek parçalarda yapılır (parcalar).
         bulunan.setdefault(anahtar, []).append({"bolum": bolum, "sira": sira, "gecis": len(hepsi),
-                                                 "parca": _vurgula(ozgun, normal, hepsi)})
+                                                 "ozgun": ozgun, "normal": normal, "yerler": hepsi})
     return bulunan
+
+
+def parcalar(maddeler: list[dict]) -> list[dict]:
+    """En çok geçişli ilk MEVZUAT_BASINA_PARCA maddenin vurgulu parçası."""
+    secilen = sorted(maddeler, key=lambda p: (-p["gecis"], p["sira"]))[:MEVZUAT_BASINA_PARCA]
+    return [{"bolum": p["bolum"], "parca": _vurgula(p["ozgun"], p["normal"], p["yerler"])} for p in secilen]
 
 
 def _baslikta_bul(session: Session, terimler: list[str], tur: str, konu: str) -> set[str]:
@@ -170,10 +185,9 @@ def _baslikta_bul(session: Session, terimler: list[str], tur: str, konu: str) ->
 
 
 def _sonuc(m: ArsivMevzuat, maddeler: list[dict], baslikta: bool) -> dict:
-    maddeler = sorted(maddeler, key=lambda p: (-p["gecis"], p["sira"]))
     return {"anahtar": m.anahtar, "ad": m.ad, "tur": m.tur, "rg_tarihi": m.rg_tarihi.isoformat() if m.rg_tarihi else None,
             "baslikta": baslikta, "madde_sayisi": len(maddeler), "gecis": sum(p["gecis"] for p in maddeler),
-            "parcalar": [{"bolum": p["bolum"], "parca": p["parca"]} for p in maddeler[:MEVZUAT_BASINA_PARCA]]}
+            "parcalar": parcalar(maddeler)}
 
 
 def ara(session: Session, sorgu: str, tur: str = "", konu: str = "", sayfa: int = 1, boyut: int = SONUC_BOYUTU,
@@ -184,9 +198,9 @@ def ara(session: Session, sorgu: str, tur: str = "", konu: str = "", sayfa: int 
     sayfa = max(1, sayfa)
     if not terimler:
         return {"sorgu": sorgu, "terimler": [], "toplam": 0, "sayfa": 1, "boyut": boyut, "sonuclar": [], "eksik": False}
-    adaylar, eksik = _aday_satirlar(session, terimler, tur, konu)
-    bulunan = _maddelerde_bul(adaylar, terimler)
     baslikta = _baslikta_bul(session, terimler, tur, konu)
+    adaylar, eksik = _aday_satirlar(session, terimler, tur, konu, baslikta)
+    bulunan = _maddelerde_bul(adaylar, terimler)
     # Rapora giren Resmî Gazete belgeleri ve duyurular aynı kuralla aranır, arşiv sonuçlarıyla birlikte sıralanır.
     ek = rapor_arsivi.arama_sonuclari(session, terimler, tur, konu) if rapor_belgeleri else {}
     baslikta |= {a for a, r in ek.items() if r["baslikta"]}

@@ -233,10 +233,9 @@ def arama_sonuclari(session: Session, terimler: list[str], tur: str = "", konu: 
         maddeler = arama._maddelerde_bul(adaylar, terimler).get(a, [])
         if not (baslikta or maddeler):
             continue
-        maddeler = sorted(maddeler, key=lambda p: (-p["gecis"], p["sira"]))
         sonuc[a] = {"anahtar": a, "ad": k.baslik, "tur": tur_kodu(k), "rg_tarihi": k.yayin_tarihi.isoformat(),
                     "baslikta": baslikta, "madde_sayisi": len(maddeler), "gecis": sum(p["gecis"] for p in maddeler),
-                    "parcalar": [{"bolum": p["bolum"], "parca": p["parca"]} for p in maddeler[:arama.MEVZUAT_BASINA_PARCA]],
+                    "parcalar": arama.parcalar(maddeler),
                     "rapor_id": k.rapor_id}
     return sonuc
 
