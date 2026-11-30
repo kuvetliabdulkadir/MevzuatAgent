@@ -254,6 +254,7 @@
 .arsiv-metin .ocr-girinti { text-indent: 0; }
 .arsiv-metin .sayfa-asli { font-family: system-ui, sans-serif; font-size: 12px; margin: 0.3em 0 0.8em; }
 .arsiv-metin .sayfa-asli summary { cursor: pointer; color: #78716c; }
+.arsiv-metin .okunamayan { color: #a8a29e; font-style: italic; font-size: 0.9em; }
 .arsiv-metin section.excel-sayfasi h4, .arsiv-metin section.slayt h4 { font-family: system-ui, sans-serif; color: #57534e; }
 
 /* Sürüm farkı: eklenen yeşil altı çizili, silinen kırmızı üstü çizili, yerinde. */

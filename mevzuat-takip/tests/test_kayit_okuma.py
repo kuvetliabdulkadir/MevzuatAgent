@@ -414,7 +414,8 @@ def test_ocr_satir_duzeni_ve_gorunumu():
     from mevzuat import ocr, pdf_okuma
     d = ocr.satir_duzeni(TSV)
     assert d["g"] == 1600 and len(d["s"]) == 5
-    assert [len(parcalar) for _, parcalar in d["s"]] == [1, 2, 1, 1, 1]  # "Karar No: … Tarih: …" iki parça
+    assert [len(s[1]) for s in d["s"]] == [1, 2, 1, 1, 1]  # "Karar No: … Tarih: …" iki parça
+    assert d["y"] == 2200 and d["s"][0][2:] == [0, 30]  # satırın üstü ve altı (bölge kesmek için)
     html = pdf_okuma.duzenli_gorunum(d)
     assert '<p class="baslik orta"><b>KURUL KARARI</b></p>' in html
     assert '<p class="ocr-parcali"><span style="margin-left:0.0%;' in html and ">Tarih: 26/11/2026</span>" in html
@@ -422,6 +423,39 @@ def test_ocr_satir_duzeni_ve_gorunumu():
     assert "<p>Kurulun toplantısında; Ticaret yapılır.</p>" in html
     assert '<p class="sag">Başkan</p>' in html
     assert pdf_okuma.tarama_gorunumu("g/s1.png", 1, [html])[-1].startswith('<details class="sayfa-asli">')
+
+
+def test_okunamayan_bolge_ve_cizgili_tablo_goruntu_olarak_kesilir():
+    from PIL import Image, ImageDraw
+
+    from mevzuat import pdf_okuma
+    # İşaret kutulu liste (EPDK tarifesi): "|" ile başlayan art arda satırlar ve harf yığını bir bölge; tek başına
+    # duran "O" kırıntısı atılır.
+    satirlar = ["Tesiste aşağıdaki petroller depolanacaktır.", "HAMPETROr..,....,..,.,.,.,.,... | |",
+                "| DA Yakıt Naftası", "| A Gazyağı", "| OD Fuel Oil Türleri", "(*) Depolanacak petroller işaretlenir.",
+                "Tarifeye konu hizmet depolama hizmetini kapsar.", "O", "MADDE 2- Bedeller arz talep esaslıdır."]
+    assert pdf_okuma.okunamayan_bolgeler(satirlar) == [(1, 4), (7, 7)]
+    duzen = {"g": 1000, "y": 1000, "s": [[n, [[100, 100 + 9 * len(y), y]], 100 * n + 10, 100 * n + 40]
+                                         for n, y in enumerate(satirlar)]}
+    kesilen = []
+    html = pdf_okuma.duzenli_gorunum(duzen, lambda ust, alt, pay=0: kesilen.append((ust, alt)) or "<figure>K</figure>")
+    assert "HAMPETRO" not in html and "Gazyağı" not in html and "<p>O</p>" not in html
+    assert html.index("depolanacaktır.") < html.index("<figure>K</figure>") < html.index("(*) Depolanacak")
+    assert kesilen == [(0.075, 0.475)]  # komşu okunur satırlarla arasının ortasına kadar
+    # Kesici yoksa (dikey yer bilinmiyor) yerinde not durur.
+    assert pdf_okuma.OKUNAMAYAN_BOLGE in pdf_okuma.duzenli_gorunum(duzen)
+    # Çizgili tablo: 4 yatay çizgi tablo, tek çizgi (imza çizgisi) değil; içindeki OCR satırları atılır.
+    g = Image.new("RGB", (1000, 1000), "white")
+    c = ImageDraw.Draw(g)
+    for y in (300, 330, 360, 390, 800):
+        c.line((100, y, 900, y), fill=(150, 150, 150), width=2)
+    tablolar = pdf_okuma.cizgili_tablolar(g)
+    assert len(tablolar) == 1 and abs(tablolar[0][0] - 0.3) < 0.003 and abs(tablolar[0][1] - 0.39) < 0.003
+    duzen = {"g": 1000, "y": 1000, "s": [[0, [[100, 600, "Fiyat listesi aşağıdadır."]], 250, 280],
+                                         [1, [[100, 400, "Benzin Türleri M3 6,00 TL"]], 335, 355],
+                                         [2, [[100, 600, "Fiyatlara vergi eklenir."]], 450, 480]]}
+    html = pdf_okuma.duzenli_gorunum(duzen, lambda ust, alt, pay=0: "<figure>T</figure>", tablolar)
+    assert "Benzin" not in html and html.index("aşağıdadır.") < html.index("<figure>T</figure>") < html.index("vergi")
 
 
 def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):

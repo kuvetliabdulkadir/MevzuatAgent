@@ -116,34 +116,38 @@ BOSLUK_ORANI = 0.05  # satırda kelimeler arası bu kadar (sayfa genişliğine o
 
 
 def satir_duzeni(tsv: str) -> dict | None:
-    """Tesseract tsv çıktısından satırların sayfadaki yeri: {"g": sayfa genişliği, "s": [[paragraf, [[x0, x1, yazı],
-    ...]], ...]}. Satırdaki büyük boşluk ("Karar No: 1 ......... Karar Tarihi: 2") satırı parçalara böler."""
-    genislik = 0
+    """Tesseract tsv çıktısından satırların sayfadaki yeri: {"g": sayfa genişliği, "y": sayfa yüksekliği, "s": [[paragraf,
+    [[x0, x1, yazı], ...], üst, alt], ...]}. Satırdaki büyük boşluk ("Karar No: 1 ......... Karar Tarihi: 2") satırı
+    parçalara böler. Üst/alt, okunamayan bölgenin (tablo, damga) sayfadan kesilmesi içindir (pdf_okuma.duzenli_gorunum)."""
+    genislik = yukseklik = 0
     satirlar: dict[tuple, list] = {}
+    dikey: dict[tuple, list] = {}
     paragraflar: dict[tuple, int] = {}
     for n, satir in enumerate(tsv.splitlines()):
         a = satir.split("\t")
         if n == 0 or len(a) < 12 or not a[0].isdigit():
             continue
         seviye, blok, par, sat = int(a[0]), int(a[2]), int(a[3]), int(a[4])
-        sol, gen = int(a[6]), int(a[8])
+        sol, ust, gen, yuk = int(a[6]), int(a[7]), int(a[8]), int(a[9])
         if seviye == 1:
-            genislik = gen
+            genislik, yukseklik = gen, yuk
         elif seviye == 5 and a[11].strip():
             paragraflar.setdefault((blok, par), len(paragraflar))
             satirlar.setdefault((blok, par, sat), []).append((sol, sol + gen, a[11].strip()))
+            d = dikey.setdefault((blok, par, sat), [ust, ust + yuk])
+            d[0], d[1] = min(d[0], ust), max(d[1], ust + yuk)
     if not genislik or not satirlar:
         return None
     esik = BOSLUK_ORANI * genislik
     sonuc = []
-    for (blok, par, _), kelimeler in satirlar.items():
+    for (blok, par, sat), kelimeler in satirlar.items():
         parcalar: list[list] = []
         for x0, x1, yazi in sorted(kelimeler):
             if parcalar and x0 - parcalar[-1][1] <= esik:
                 parcalar[-1][1], parcalar[-1][2] = x1, parcalar[-1][2] + " " + yazi
             else:
                 parcalar.append([x0, x1, yazi])
-        sonuc.append([paragraflar[(blok, par)], parcalar])
-    return {"g": genislik, "s": sonuc}
+        sonuc.append([paragraflar[(blok, par)], parcalar, *dikey[(blok, par, sat)]])
+    return {"g": genislik, "y": yukseklik, "s": sonuc}
 
 

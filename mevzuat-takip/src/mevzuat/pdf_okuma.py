@@ -157,15 +157,125 @@ def _satir_sinifi(parcalar: list, sol: int, genislik: int) -> str:
     return "girinti" if bos_sol > GIRINTI_EN_AZ else "sol"
 
 
-def duzenli_gorunum(duzen: dict) -> str:
+OKUNAMAYAN_BOLGE = ('<p class="okunamayan">[Okunamayan bölüm (tablo, işaretli liste, damga ya da imza); '
+                    'sayfanın aslına bakın]</p>')
+
+
+KENARLI_SATIR = 3
+
+
+def _okunamaz_satir(yazi: str) -> bool:
+    return md.bozuk_satir_mi(yazi) or md.anlamsiz_satir_mi(yazi) or md._kisa_gurultu(yazi)
+
+
+def okunamayan_bolgeler(satirlar: list[str]) -> list[tuple[int, int]]:
+    """OCR'ın harf yığınına çevirdiği bölgeler (işaret kutulu liste, çizgisiz tablo, damga, imza), [ilk, son] satır
+    numaralarıyla. Arada en fazla 2 kısa (en çok 3 kelimelik) satır kalan bölgeler birleşir; "|" içeren komşu satır
+    (tablo kenarı) bölgeye katılır. Art arda 3+ "|"li satır tablodur. Tek başına duran 1-3 harflik kırıntı ("O") da
+    bölge olarak döner; duzenli_gorunum onu keser değil atar."""
+    kotu = [_okunamaz_satir(y) for y in satirlar]
+    # Art arda en az 3 satırda "|": tablo kenarı ya da işaret kutusu ("| DA Yakıt Naftası", "| OL| Biodizel Türleri").
+    i = 0
+    while i < len(satirlar):
+        j = i
+        while j < len(satirlar) and "|" in satirlar[j]:
+            j += 1
+        if j - i >= KENARLI_SATIR:
+            kotu[i:j] = [True] * (j - i)
+        i = max(j, i + 1)
+    for i in range(len(kotu)):  # iki okunamaz satır arasında kalan en fazla 2 satır da bölgenin parçası
+        if not kotu[i] and len(satirlar[i].split()) <= 3 and any(kotu[max(0, i - j)] for j in (1, 2)) and any(
+                kotu[k] for k in range(i + 1, min(len(kotu), i + 3))):
+            kotu[i] = True
+    degisti = True
+    while degisti:
+        degisti = False
+        for i, y in enumerate(satirlar):
+            if not kotu[i] and "|" in y and ((i and kotu[i - 1]) or (i + 1 < len(kotu) and kotu[i + 1])):
+                kotu[i] = degisti = True
+    bolgeler, i = [], 0
+    while i < len(kotu):
+        if not kotu[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(kotu) and kotu[j + 1]:
+            j += 1
+        bolgeler.append((i, j))
+        i = j + 1
+    return bolgeler
+
+
+CIZGI_EN_AZ = 0.25    # yatay çizgi: sayfa genişliğinin en az bu kadarı kesintisiz koyu
+CIZGI_ARALIGI = 0.05  # aynı tablonun ardışık çizgileri arasında en fazla (satır %2-3,3, iki tablo arası %7,8; 2026-11-30)
+TABLO_CIZGISI = 3     # en az bu kadar yatay çizgi: tablo (iki satır); tek çizgi altı çizili yazı ya da imza çizgisidir
+
+
+def cizgili_tablolar(gorsel) -> list[tuple[float, float]]:
+    """Sayfa görüntüsündeki çizgili tabloların [üst, alt] aralığı, sayfa yüksekliğine oranla. Taranmış tablo hücrelerini
+    OCR çoğu zaman hiç okumaz ya da harf yığınına çevirir (EPDK tarifesi, 2026-11-30); tablo görüntü olarak gösterilir."""
+    g = gorsel.convert("L").point(lambda v: 255 if v < 200 else 0)  # soluk (gri) çizgiler de
+    gen, yuk = g.size
+    veri = g.tobytes()
+    satirlar = [y for y in range(yuk)
+                if max(map(len, veri[y * gen:(y + 1) * gen].split(b"\x00"))) >= CIZGI_EN_AZ * gen]
+    cizgiler: list[int] = []
+    for y in satirlar:  # kalın çizginin ardışık pikselleri tek çizgi
+        if not cizgiler or y - cizgiler[-1] > 3:
+            cizgiler.append(y)
+        else:
+            cizgiler[-1] = y
+    tablolar, grup = [], cizgiler[:1]
+    for y in cizgiler[1:] + [None]:
+        if y is not None and y - grup[-1] <= CIZGI_ARALIGI * yuk:
+            grup.append(y)
+            continue
+        if len(grup) >= TABLO_CIZGISI:
+            tablolar.append((grup[0] / yuk, grup[-1] / yuk))
+        grup = [y]
+    return tablolar
+
+
+def duzenli_gorunum(duzen: dict, kes=None, tablolar: list[tuple[float, float]] = ()) -> str:
     """OCR sayfasının görünümü, satırlar sayfadaki yerinde: ortalanmış ve sağa yaslı satırlar öyle, aynı satırda solda ve
     sağda duran yazılar ("Karar No: … Karar Tarihi: …", imza blokları) yan yana. Sola yaslı satırlar paragraf olarak
-    birleşir (metin_duzen.satirlari_birlestir), yapı ve başlık sınıfları (html_okuma.paragraf_html) korunur."""
-    satirlar = [(p, parcalar) for p, parcalar in duzen.get("s") or [] if parcalar]
+    birleşir (metin_duzen.satirlari_birlestir), yapı ve başlık sınıfları (html_okuma.paragraf_html) korunur.
+    OCR'ın okuyamadığı bölge (okunamayan_bolgeler) yazı olarak gösterilmez: `kes(üst, alt)` (sayfa yüksekliğine oranla)
+    o bölgeyi sayfadan kesip görüntü HTML'i döner; satırların dikey yeri yoksa (eski önbellek) ya da `kes` verilmemişse
+    yerinde "okunamayan bölüm" notu durur. `tablolar` sayfa görüntüsünde bulunan çizgili tabloların [üst, alt] aralığı
+    (cizgili_tablolar): içindeki OCR satırları atılır, tablo bütün olarak kesilip yerinde gösterilir."""
+    satirlar = [(s[0], s[1], s[2:4]) for s in duzen.get("s") or [] if s[1]]
     if not satirlar:
         return ""
-    sol = min(parcalar[0][0] for _, parcalar in satirlar)
-    genislik = max(max(parcalar[-1][1] for _, parcalar in satirlar) - sol, 1)
+    sol = min(parcalar[0][0] for _, parcalar, _ in satirlar)
+    genislik = max(max(parcalar[-1][1] for _, parcalar, _ in satirlar) - sol, 1)
+    yazilar = [" ".join(p[2] for p in parcalar) for _, parcalar, _ in satirlar]
+    boy = duzen.get("y") or 0
+    dikey = [d if boy and len(d) == 2 else None for _, _, d in satirlar]
+    merkez = [(d[0] + d[1]) / 2 / boy if d else None for d in dikey]
+    atla: set[int] = set()
+    kesimler: dict[int, list] = {}  # satır numarası -> o satırdan önce gösterilecek kesimler ([üst, alt] ya da None)
+    for ust, alt in tablolar if boy else ():
+        icinde = [n for n, m in enumerate(merkez) if m is not None and ust <= m <= alt]
+        atla.update(icinde)
+        yer = icinde[0] if icinde else next((n for n, m in enumerate(merkez) if m is not None and m > alt), len(satirlar))
+        kesimler.setdefault(yer, []).append((ust, alt, TABLO_PAYI))  # çizgiden çizgiye, üstteki yazı girmesin
+    kalan = [n for n in range(len(satirlar)) if n not in atla]
+    for ilk, son in okunamayan_bolgeler([yazilar[n] for n in kalan]):
+        bolge = kalan[ilk:son + 1]
+        atla.update(bolge)
+        if len(bolge) == 1 and md._kisa_gurultu(yazilar[bolge[0]]):
+            continue  # tek başına kırıntı: atılır
+        aralik = None
+        if all(dikey[n] for n in bolge):
+            # Kesim komşu okunur satırlara kadar uzar: OCR'ın hiç görmediği tablo satırı da (ilk/son satır) içinde kalır.
+            ust, alt = dikey[bolge[0]][0] / boy, dikey[bolge[-1]][1] / boy
+            if bolge[0] > 0 and dikey[bolge[0] - 1]:
+                ust = (ust + dikey[bolge[0] - 1][1] / boy) / 2
+            if bolge[-1] + 1 < len(satirlar) and dikey[bolge[-1] + 1]:
+                alt = (alt + dikey[bolge[-1] + 1][0] / boy) / 2
+            aralik = (ust, alt)
+        kesimler.setdefault(bolge[0], []).append(aralik)
     cikti: list[str] = []
     bekleyen: list[str] = []
     onceki_par = None
@@ -181,7 +291,17 @@ def duzenli_gorunum(duzen: dict) -> str:
     def yuzde(x: float) -> str:
         return f"{max(0.0, min(100.0, 100 * x / genislik)):.1f}%"
 
-    for par, parcalar in satirlar:
+    for n in range(len(satirlar) + 1):
+        if n in kesimler:
+            bosalt()
+            onceki_par, dolu = None, False
+            for aralik in kesimler[n]:
+                cikti.append((kes(*aralik) if kes and aralik else None) or OKUNAMAYAN_BOLGE)
+        if n == len(satirlar):
+            break
+        if n in atla:
+            continue
+        par, parcalar, _ = satirlar[n]
         sinif = _satir_sinifi(parcalar, sol, genislik)
         if sinif == "sol":
             yazi = parcalar[0][2]
@@ -425,6 +545,12 @@ def _ocr_calistir(pdf_yolu: Path, sayfalar: list[int], acik: bool, paralel: int,
     duzenler = {} if duzenler is None else duzenler
     sonuclar: dict[int, str | Exception] = {i: o for i in sayfalar if (o := onbellek.al(i)) is not None}
     duzenler.update({i: d for i in sonuclar if (d := onbellek.duzen(i))})
+    if acik:
+        # Satırların yeri dikey konumsuz saklanmışsa (2026-11-30 öğlen okumaları) sayfa yeniden okunur: okunamayan
+        # bölge (tablo, damga) ancak dikey konumla sayfadan kesilebilir. Hiç yer bilgisi olmayan eski önbellek aynen kalır.
+        for i in [i for i, d in duzenler.items() if "y" not in d]:
+            sonuclar.pop(i, None)
+            duzenler.pop(i)
     bekleyen = [i for i in sayfalar if i not in sonuclar]
     if not (bekleyen and acik):
         return sonuclar
@@ -517,6 +643,34 @@ def _okunamadi(o: _Okunus, i: int, yazi: str, sonuc: Exception | None) -> None:
         o.duz_sayfa(i, md.satirlari_birlestir(yazi))
 
 
+BOLGE_PAYI = 0.006  # kesilen bölgenin üstüne ve altına sayfa yüksekliğine oranla pay (harf kuyrukları kesilmesin)
+TABLO_PAYI = 0.002  # çizgili tabloda çizginin kalınlığı kadar
+
+
+def _bolge_kesici(o: "_Okunus", g, i: int):
+    """duzenli_gorunum'un `kes`i: bölgeyi (tablo, okunamayan yazı) sayfa görüntüsünden (`g`) tam genişlikte kesip
+    s<N>-b<k>.png olarak yazar. Bölge görüntüsü belgedeki tablo/görsel sayılır (maile de girer, kayit_okuma.parcalar)."""
+    yazilan: list[str] = []
+
+    def kes(ust: float, alt: float, pay: float = BOLGE_PAYI) -> str | None:
+        try:
+            kutu = (0, max(0, int((ust - pay) * g.height)), g.width,
+                    min(g.height, int((alt + pay) * g.height) + 1))
+            if kutu[3] - kutu[1] < 8:
+                return None
+            yol = o.goruntu_yolu(i, f"-b{len(yazilan) + 1}")
+            hedef = o.kok / yol
+            hedef.parent.mkdir(parents=True, exist_ok=True)
+            g.crop(kutu).save(hedef, format="PNG", optimize=True)
+            yazilan.append(yol)
+            return _goruntu_html(yol, f"s. {i + 1} tablo/görsel")
+        except Exception:
+            log.exception("Okunamayan bölge kesilemedi: s. %s", i + 1)
+            return None
+
+    return kes
+
+
 def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: dict[int, str | Exception]) -> None:
     goruntu_pdf = None
     try:
@@ -532,7 +686,17 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
                 bilgi["uyari"].append(uyari)
             if sinif == "ocr":
                 o.duz_sayfa(i, md.satirlari_birlestir(sonuc))
-                yazi = [duzenli_gorunum(o.duzen[i])] if o.duzen.get(i) else o.gorunum[i]
+                if o.duzen.get(i):
+                    goruntu_pdf = goruntu_pdf or pypdfium2.PdfDocument(str(o.pdf_yolu))
+                    try:
+                        g = goruntu_pdf[i].render(scale=GORUNTU_DPI / 72).to_pil()
+                        kes, tablolar = _bolge_kesici(o, g, i), cizgili_tablolar(g)
+                    except Exception:
+                        log.exception("Sayfa görüntüsü çizilemedi: s. %s", i + 1)
+                        kes, tablolar = None, []
+                    yazi = [duzenli_gorunum(o.duzen[i], kes, tablolar)]
+                else:
+                    yazi = o.gorunum[i]
                 o.gorunum[i] = tarama_gorunumu(o.goruntu_yolu(i), i + 1, yazi)
                 continue
             yol = o.goruntu_yolu(i)
