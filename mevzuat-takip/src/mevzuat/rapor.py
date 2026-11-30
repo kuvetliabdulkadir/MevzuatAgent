@@ -170,7 +170,16 @@ def _cumleler(metin: str) -> list[str]:
     duz = re.sub(r"\s+", " ", metin)
     # Kalıptaki geriye bakma kısmı, "G.T.İ.P." gibi tek harfli kısaltmalardaki noktada bölmeyi engeller.
     # "(Sıra No: 599)", "Sayı: 12" gibi numara etiketlerindeki iki nokta da cümle sonu değildir (GİB, MASAK duyuruları).
-    parcalar = re.split(r"(?<=[.;:])(?<!\b\w\.)(?<![Nn]o:)(?<![Ss]ayı:)\s+(?!\d)|\s+(?=MADDE \d)", duz)
+    # Sıra sayısındaki nokta ("Kanun'un 14. maddesinin") küçük harfle devam ediyorsa cümle sonu değildir.
+    # "İTİRAZIN KONUSU:", "OLAY:" gibi büyük harfli etiketler yeni bir bölüm başlatır (karar ve duyurular); etiketin
+    # kendi iki noktası bölmez, etiket ardındaki metinle bir kalır.
+    parcalar = re.split(
+        r"(?<=[.;:])(?<!\b\w\.)(?<![Nn]o:)(?<![Ss]ayı:)(?<!\d\.)(?<![A-ZÇĞİÖŞÜ]:)\s+(?!\d)"
+        r"|(?<=\d\.)\s+(?=[^\da-zçğıöşü])"
+        r"|\s+(?=MADDE \d)"
+        r"|(?<![A-ZÇĞİÖŞÜ])\s+(?=[A-ZÇĞİÖŞÜ]{3,}(?: [A-ZÇĞİÖŞÜ]{2,})* ?:\s)",
+        duz,
+    )
     # Okunamayan bölüm notu cümle değildir, iki yanındaki metni de tek cümleye bağlamaz.
     parcalar = [p for c in parcalar for p in c.split(OKUNAMAYAN)]
     return [c.strip() for c in parcalar if c.strip()]
@@ -224,6 +233,11 @@ def _madde(metin: str, no: int) -> str | None:
     return None
 
 
+# Gazete ve bülten sayfalarının üst bilgisi ("27 Kasım 2026 CUMA Resmî Gazete Sayı : 33443 …"): tarih ve gün adı.
+SAYFA_UST_BILGISI = re.compile(
+    r"\d{1,2} \w+ \d{4} (?:PAZARTESİ|SALI|ÇARŞAMBA|PERŞEMBE|CUMA|CUMARTESİ|PAZAR)\b", re.IGNORECASE)
+
+
 # Özet cümlesi, mevzuatta MADDE 1'in ilk cümlesi, madde yoksa başlığı tekrarlamayan ilk uzun cümle.
 def ozet_cumlesi(metin: str, baslik: str) -> str | None:
     """Mevzuatta asıl hüküm MADDE 1'dedir. Madde yoksa (ör. duyuru) başlığı tekrarlamayan ilk anlamlı cümle."""
@@ -232,10 +246,14 @@ def ozet_cumlesi(metin: str, baslik: str) -> str | None:
     if madde1:
         ilk_cumle = re.split(r"(?<=\.)(?<!\b\w\.)\s+", madde1, maxsplit=1)[0]
         return _kisalt(ilk_cumle) if len(ilk_cumle) > 20 else None
-    for c in _cumleler(_basliktan_sonrasi(metin, baslik)):
-        if len(c) >= 40 and not _basliga_benziyor(c, baslik) and not _baglanti_cumlesi(c):
-            return _kisalt(c)
-    return None
+    adaylar = [c for c in _cumleler(_basliktan_sonrasi(metin, baslik))
+               if len(c) >= 40 and not _basliga_benziyor(c, baslik) and not _baglanti_cumlesi(c)
+               and not SAYFA_UST_BILGISI.match(c)]
+    # ":" ile biten parça ("… Başkanlığından:", "İTİRAZ YOLUNA BAŞVURAN:") giriş ya da etikettir, özet değil.
+    # Noktayla biten tam cümle öncelikli; "Esas Sayısı : … Karar Tarihi : 16/7/2026" gibi künye satırları cümle değildir.
+    ilk = next((c for c in adaylar if c.endswith(".")),
+               next((c for c in adaylar if not c.endswith(":")), adaylar[0] if adaylar else None))
+    return _kisalt(ilk) if ilk else None
 
 
 # Sayfadan alınan duyuru metni çoğu zaman sitenin menüsüyle başlar ("Hakkında Mevzuat Organizasyon …"), duyurunun
@@ -352,9 +370,13 @@ def _yururluk_hukmu(metin: str) -> str | None:
     "a) … 1/1/2027 tarihinde; b) diğer hükümleri yayımı tarihinde yürürlüğe girer" maddesinin a) kısmı kaybolurdu."""
     adaylar = [m for m in _maddeler(metin) if "yürürlüğe gir" in tr_kucuk(m)]
     if adaylar:
-        return adaylar[-1]
-    # Madde yapısı yoksa (ör. duyuru) cümle bazında
-    return next((c for c in _cumleler(metin) if "yürürlüğe gir" in tr_kucuk(c)), None)
+        # Son madde belgenin sonuna kadar uzayabilir (mahkeme kararında alıntılanan kanunun ardından gerekçe ve karşı
+        # oy gelir); hüküm "… yürürlüğe girer." cümlesiyle biter.
+        son = re.search(r"yürürlüğe gir(?:er|ecektir)\.", adaylar[-1])
+        return adaylar[-1][: son.end()] if son else adaylar[-1]
+    # Madde yapısı yoksa (ör. duyuru) cümle bazında. Sadece hüküm kipi ("yürürlüğe girer/girecektir") sayılır;
+    # mahkeme kararındaki "… Kanun yürürlüğe girdikten sonra" gibi anlatım cümleleri yürürlük hükmü değildir.
+    return next((c for c in _cumleler(metin) if re.search(r"yürürlüğe gir(?:er|ecek)", tr_kucuk(c))), None)
 
 
 # Yürürlük hükmünü sadeleştirir, örneğin "yayımı tarihinde" yazısı tarihiyle birlikte gösterilir.

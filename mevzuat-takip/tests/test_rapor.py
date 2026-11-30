@@ -1041,3 +1041,18 @@ def test_ocr_copu_rapora_girmez():
     assert "(*) Depolanacak petroller" in k.metin and "«Motorin» türleri | ** | ** | İstanbul" in k.metin
     assert all("«c" not in c and "Okunamayan" not in c for c in k.one_cikanlar)
     assert any(c.startswith("Lisans sahibi; benzin") or "benzin ve motorin" in c for c in k.one_cikanlar)
+
+
+# Mahkeme kararı: sayfa üst bilgisi ve künye özet olmaz, "14." sıra sayısında cümle bölünmez, büyük harfli etiket
+# ("İTİRAZIN KONUSU:") metniyle bir kalır, anlatımdaki "yürürlüğe girdikten sonra" yürürlük hükmü sayılmaz.
+def test_mahkeme_karari_ozeti_ve_yururlugu():
+    from mevzuat.rapor import ozet_cumlesi, yururluk
+    metin = ("30 Kasım 2026 PAZARTESİ Resmi Gazete Sayı : 33446\nANAYASA MAHKEMESİ KARARI\n\n"
+             "Anayasa Mahkemesi Başkanlığından:\nEsas Sayısı :2025/149\nKarar Tarihi : 16/7/2026\n\n"
+             "İTİRAZ YOLUNA BAŞVURAN: Ankara 73. İş Mahkemesi\n\nİTİRAZIN KONUSU: 1475 sayılı İş Kanunu'nun 14.\n"
+             "maddesinin iptaline karar verilmesi talebidir.\n\nOLAY: Kıdem tazminatı davasında Mahkeme başvurmuştur.\n"
+             "33. Ayrıca 5434 sayılı Kanun'un ek 82. maddesinde 5510 sayılı Kanun yürürlüğe girdikten sonra ilk defa "
+             "sigortalı olanlara ikramiye ödenir.")
+    assert ozet_cumlesi(metin, "Anayasa Mahkemesinin Kararı") == (
+        "İTİRAZIN KONUSU: 1475 sayılı İş Kanunu'nun 14. maddesinin iptaline karar verilmesi talebidir.")
+    assert yururluk(metin, date(2026, 11, 30)) is None

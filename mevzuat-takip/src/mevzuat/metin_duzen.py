@@ -346,7 +346,9 @@ def satirlari_birlestir(metin: str) -> str:
                 else:
                     paragraflar[-1] = onceki + satir
                 continue
-            if not yeni_paragraf and re.search(rf"[{HARF},;]$", kucuk(onceki)) and re.match(rf"[{HARF}(]", satir):
+            # Sıra sayısıyla biten satır ("İş Kanunu'nun 14.") küçük harfle devam ediyorsa da cümle sürer.
+            if not yeni_paragraf and (re.search(rf"[{HARF},;]$", kucuk(onceki)) and re.match(rf"[{HARF}(]", satir)
+                                      or re.search(r"\d\.$", onceki) and re.match(rf"[{HARF}]", satir)):
                 paragraflar[-1] = onceki + " " + satir
                 continue
             paragraflar.append(satir)

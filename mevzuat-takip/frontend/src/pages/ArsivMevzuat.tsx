@@ -34,7 +34,7 @@ function boyutMetni(b: number | null | undefined): string {
 }
 
 // Görünüm HTML'i sunucuda güvenli etiketlerden kurulur (html_okuma.py), burada sadece gösterilir.
-const HtmlGorunum: React.FC<{ html: string; onBuyut: (src: string) => void; className?: string }> = ({ html, onBuyut, className }) => (
+export const HtmlGorunum: React.FC<{ html: string; onBuyut: (src: string) => void; className?: string }> = ({ html, onBuyut, className }) => (
   <div
     className={`arsiv-metin ${className ?? ''}`}
     onClick={(e) => {

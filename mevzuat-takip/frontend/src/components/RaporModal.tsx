@@ -7,7 +7,7 @@ import { Gonderim, Kalem, Kullanici, Mesaj, RaporDetayi, RaporGrubu } from '../t
 import { dagitimPlani, epostaGecerliMi, grubunKalemleri } from '../dagitim';
 import { DurumRozeti, MesajKutusu } from '../bicim';
 import { tarihSaat } from '../tarih';
-import { AyrintiliKarsilastirma, MevzuatPenceresi } from '../pages/ArsivMevzuat';
+import { AyrintiliKarsilastirma, HtmlGorunum, MevzuatPenceresi } from '../pages/ArsivMevzuat';
 import { BelgeGorselleri } from './BelgeGorselleri';
 
 // Pencereye verilen bilgiler.
@@ -279,6 +279,46 @@ export const RaporModal: React.FC<RaporModalProps> = ({ raporId, kullanici, onKa
   );
 };
 
+// Belgenin metni (tıklanınca açılır). Saklanan okuma varsa arşivdeki düzenli görünüm gösterilir: tablolar tablo,
+// sağa/ortaya yazılmış satırlar (imza, tarih, adres) PDF'teki yerinde. Görünüm alınamazsa düz metin.
+const BelgeMetni: React.FC<{ k: Kalem }> = ({ k }) => {
+  const [html, setHtml] = useState<string | null>(null);
+  const [durum, setDurum] = useState<'bos' | 'yukleniyor' | 'hazir' | 'yok'>('bos');
+  const [tam, setTam] = useState(false);
+  const ac = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
+    if (!(e.currentTarget as HTMLDetailsElement).open || durum !== 'bos') return;
+    if (!k.arsiv_anahtari) { setDurum('yok'); return; }
+    setDurum('yukleniyor');
+    api.get<{ gorunum: string }>(`/arsiv/mevzuat/${encodeURIComponent(k.arsiv_anahtari)}/gorunum`)
+      .then((v) => { setHtml(v.gorunum); setDurum('hazir'); })
+      .catch(() => setDurum('yok'));
+  };
+  return (
+    <details className="text-xs" onToggle={ac}>
+      <summary className="cursor-pointer text-stone-500">
+        Metin{k.ocr && <strong className="text-amber-700"> — otomatik okunmuş taslak</strong>}
+        {durum !== 'hazir' && k.kisaltildi && ' (ilk bölüm)'}
+      </summary>
+      {durum === 'yukleniyor' && <div className="mt-1.5 text-stone-400">Yükleniyor…</div>}
+      {durum === 'hazir' && html && (
+        <>
+          <div className="mt-1.5 bg-paper-100 p-3 rounded-sm border border-paper-200 max-h-[32rem] overflow-y-auto">
+            <HtmlGorunum html={html} onBuyut={(src) => window.open(src, '_blank', 'noopener')} />
+          </div>
+          {k.arsiv_anahtari && (
+            <button type="button" onClick={() => setTam(true)}
+              className="mt-1 font-medium text-sky-800 underline hover:text-sky-950">Büyük pencerede aç</button>
+          )}
+          {tam && k.arsiv_anahtari && <MevzuatPenceresi anahtar={k.arsiv_anahtari} onKapat={() => setTam(false)} />}
+        </>
+      )}
+      {durum === 'yok' && (
+        <pre className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere] font-sans bg-paper-100 p-3 rounded-sm border border-paper-200 max-h-72 overflow-y-auto">{k.metin}</pre>
+      )}
+    </details>
+  );
+};
+
 // Tek bir kalemin kartı, işaret kutusu, başlık, iş kolları, eşleşen kelimeler, kime gideceği, özet, yürürlük, metin.
 // Rapordaki değişen mevzuat kaleminden arşivdeki pencereyi açar: Değişiklikler sekmesi, bu sürüm ile bir öncekinin
 // bütün maddeleri (rapordaki parçalar kısaltılmış olabilir).
@@ -462,14 +502,7 @@ const KalemKarti: React.FC<{
     {/* Belgedeki tablolar ve taranmış tablo/görsel bölümleri (mailde de aynıları gider, ilk 3'ü). */}
     {(k.gorseller ?? []).length > 0 && <BelgeGorselleri gorseller={k.gorseller ?? []} />}
     {/* Belgenin metni (tıklanınca açılır). */}
-    {k.metin && (
-      <details className="text-xs">
-        <summary className="cursor-pointer text-stone-500">
-          Metin{k.ocr && <strong className="text-amber-700"> — otomatik okunmuş taslak</strong>}{k.kisaltildi && ' (ilk bölüm)'}
-        </summary>
-        <pre className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere] font-sans bg-paper-100 p-3 rounded-sm border border-paper-200 max-h-72 overflow-y-auto">{k.metin}</pre>
-      </details>
-    )}
+    {k.metin && <BelgeMetni k={k} />}
     {/* Metin okunamadıysa uyarı ve kaynakça. */}
     {k.okunamadi && (
       <div className="p-2 rounded-sm bg-amber-50 border border-amber-200 text-xs text-amber-900">
