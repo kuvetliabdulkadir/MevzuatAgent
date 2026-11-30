@@ -39,7 +39,7 @@ def test_taranmis_sayfa_goruntuyle_gosterilir(tmp_path):
     for s in p.sayfalar:
         if s["yontem"] in ("ocr", "ocr_goruntu"):
             bolum = p.gorunum.split(f'data-sayfa="{s["no"]}"')[1].split("</section>")[0]
-            assert "<figure" in bolum and '<details class="ocr-metni">' in bolum
+            assert "<figure" in bolum and ('<details class="ocr-metni">' in bolum or '<details class="sayfa-asli">' in bolum)
 
 
 # --- veritabanı ve kayıtlar ------------------------------------------------------------------------------------
@@ -355,12 +355,54 @@ def test_eski_okumanin_gorunumu_onarilir(tmp_path):
     s2 = yeni_sayfalar[1]
     assert s2["yontem"] == "ocr_goruntu" and (kok / s2["goruntu"]).exists() and go.pdf_okuma.ANLAMSIZ_UYARISI in s2["uyari"]
     bolum1, bolum2 = yeni.split("</section>")[:2]
-    # Düz yazı sayfası: görüntüsü ilk açılışta çizilir (dosya yok, sayfa bilgisi değişmez), yazısı altında.
+    # Düz yazı sayfası: yazı önde, görüntüsü altında açılır bölümde, ilk açılışta çizilir (dosya yok, sayfa bilgisi
+    # değişmez).
     assert 'class="sayfa-goruntusu tarama"' in bolum1 and "Bu Kararın amacı" in bolum1
+    assert bolum1.index("Bu Kararın amacı") < bolum1.index('<details class="sayfa-asli">') < bolum1.index("<figure")
     assert yeni_sayfalar[0]["goruntu"] is None and not list((kok / "goruntu").rglob("s1.png"))
     # Sayfa görüntüsü, OCR yazısı altında açılır (arama ve metin aynı kalır).
     assert bolum2.index("<figure") < bolum2.index('<details class="ocr-metni">') < bolum2.index("TCMB Net Döviz")
     assert go.gorunumu_onar(yeni, yeni_sayfalar, kok / pdf_yolu, kok)[2] == 0  # ikinci kez dokunmaz
+
+
+def test_surum4_tarama_duzeni_yazi_one_alinir():
+    from mevzuat import gorunum_onarimi as go, pdf_okuma
+    eski = ('<section class="sayfa" data-sayfa="1"><p class="sayfa-no">s. 1</p>'
+            f'<figure class="{pdf_okuma.TARAMA_SINIFI}"><img data-yol="goruntu/ab/s1.png" alt="s. 1"></figure>'
+            '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary><p>MADDE 1- Yazı.</p></details></section>')
+    yeni, n = go.yazi_one(eski)
+    assert n == 1 and '<details class="ocr-metni">' not in yeni
+    assert yeni.index("MADDE 1") < yeni.index('<details class="sayfa-asli">') < yeni.index("<figure")
+    assert go.yazi_one(yeni) == (yeni, 0)
+    sayfalar = [{"no": 1, "yontem": "ocr", "goruntu": None}]
+    assert go.gorunumu_onar(eski, sayfalar, None, Path("."))[::2] == (yeni, 1)  # PDF'siz de yapılır
+
+
+TSV = "\n".join([
+    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+    "1\t1\t0\t0\t0\t0\t0\t0\t1600\t2200\t-1\t",
+    *[f"5\t1\t1\t{p}\t{l}\t{w}\t{x}\t0\t{g}\t30\t90\t{t}" for p, l, w, x, g, t in [
+        (1, 1, 1, 600, 180, "KURUL"), (1, 1, 2, 800, 200, "KARARI"),
+        (2, 1, 1, 100, 200, "Karar"), (2, 1, 2, 320, 100, "No:"), (2, 1, 3, 1100, 200, "Tarih:"),
+        (2, 1, 4, 1320, 180, "26/11/2026"),
+        (3, 1, 1, 100, 300, "Kurulun"), (3, 1, 2, 420, 1080, "toplantısında;"), (3, 2, 1, 100, 400, "Ticaret"),
+        (3, 2, 2, 520, 300, "yapılır."),
+        (4, 1, 1, 1200, 300, "Başkan")]],
+])
+
+
+def test_ocr_satir_duzeni_ve_gorunumu():
+    from mevzuat import ocr, pdf_okuma
+    d = ocr.satir_duzeni(TSV)
+    assert d["g"] == 1600 and len(d["s"]) == 5
+    assert [len(parcalar) for _, parcalar in d["s"]] == [1, 2, 1, 1, 1]  # "Karar No: … Tarih: …" iki parça
+    html = pdf_okuma.duzenli_gorunum(d)
+    assert '<p class="baslik orta"><b>KURUL KARARI</b></p>' in html
+    assert '<p class="ocr-parcali"><span style="margin-left:0.0%;' in html and ">Tarih: 26/11/2026</span>" in html
+    # Sağ kenara kadar dolu satırın devamı büyük harfle başlasa da aynı paragraf.
+    assert "<p>Kurulun toplantısında; Ticaret yapılır.</p>" in html
+    assert '<p class="sag">Başkan</p>' in html
+    assert pdf_okuma.tarama_gorunumu("g/s1.png", 1, [html])[-1].startswith('<details class="sayfa-asli">')
 
 
 def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):

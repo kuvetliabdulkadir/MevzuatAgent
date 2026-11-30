@@ -59,13 +59,13 @@ def ocr_kullanilabilir() -> bool:
 
 
 # Tesseract'ı çalıştırmak için komut satırını hazırlar, "tesseract resim.png stdout -l tur --psm 6".
-def _komut(goruntu_yolu: str) -> list[str]:
+def _komut(goruntu_yolu: str, cikti: str = "stdout", bicimler: tuple[str, ...] = ()) -> list[str]:
     # stdout sonucu dosyaya değil ekrana yazdırır, biz oradan okuyoruz. --psm 6 sayfayı düz bir yazı bloğu gibi okutur.
-    komut = [tesseract_yolu(), goruntu_yolu, "stdout", "-l", DIL, "--psm", "6"]
+    komut = [tesseract_yolu(), goruntu_yolu, cikti, "-l", DIL, "--psm", "6"]
     # Türkçe dil dosyası özel bir klasördeyse onu da söyle.
     if tessdata := os.environ.get("MEVZUAT_TESSDATA"):
         komut += ["--tessdata-dir", tessdata]
-    return komut
+    return komut + list(bicimler)
 
 
 # Aynı anda kaç Tesseract çalışsın (arşivde büyük belgeler sayfa sayfa paralel okunur). Varsayılan çekirdek sayısının yarısı.
@@ -82,14 +82,68 @@ class OcrHatasi(RuntimeError):
 
 # Bir resim dosyasını okur. Paralel çalışırken her Tesseract tek iş parçacığı kullanır (OMP_THREAD_LIMIT=1),
 # yoksa çekirdekler birbirini boğar.
-def goruntu_oku(goruntu: Path, zaman_asimi: int = SAYFA_ZAMAN_ASIMI, tek_cekirdek: bool = False) -> str:
+#
+# `duzen` verilirse aynı okumada satırların sayfadaki yeri de alınır (tsv); dönüş (metin, satir_duzeni(...)) olur.
+def goruntu_oku(goruntu: Path, zaman_asimi: int = SAYFA_ZAMAN_ASIMI, tek_cekirdek: bool = False,
+                duzen: bool = False) -> str | tuple[str, dict | None]:
     ortam = {**os.environ, "OMP_THREAD_LIMIT": "1"} if tek_cekirdek else None
+    taban = goruntu.with_name(goruntu.stem + "-ocr")
+    # "txt tsv" ayar dosyaları her tessdata klasöründe yok (MEVZUAT_TESSDATA), aynı ayarlar -c ile verilir.
+    bicimler = ("-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1")
+    komut = _komut(str(goruntu), str(taban), bicimler) if duzen else _komut(str(goruntu))
     try:
-        sonuc = subprocess.run(_komut(str(goruntu)), capture_output=True, timeout=zaman_asimi, env=ortam)
+        sonuc = subprocess.run(komut, capture_output=True, timeout=zaman_asimi, env=ortam)
     except subprocess.TimeoutExpired as e:
         raise OcrHatasi(f"OCR {zaman_asimi} sn içinde bitmedi") from e
     if sonuc.returncode != 0:
         raise OcrHatasi(f"Tesseract hata verdi: {sonuc.stderr.decode('utf-8', 'replace')[:300]}")
-    return sonuc.stdout.decode("utf-8", "replace").replace("\r\n", "\n").strip()
+    if not duzen:
+        return sonuc.stdout.decode("utf-8", "replace").replace("\r\n", "\n").strip()
+    txt, tsv = taban.with_suffix(".txt"), taban.with_suffix(".tsv")
+    try:
+        metin = txt.read_text("utf-8", "replace").replace("\r\n", "\n").strip()
+        try:
+            yer = satir_duzeni(tsv.read_text("utf-8", "replace"))
+        except (OSError, ValueError):
+            yer = None
+        return metin, yer
+    finally:
+        txt.unlink(missing_ok=True)
+        tsv.unlink(missing_ok=True)
+
+
+BOSLUK_ORANI = 0.05  # satırda kelimeler arası bu kadar (sayfa genişliğine oranla) boşluk varsa ayrı parça (sağ/sol)
+
+
+def satir_duzeni(tsv: str) -> dict | None:
+    """Tesseract tsv çıktısından satırların sayfadaki yeri: {"g": sayfa genişliği, "s": [[paragraf, [[x0, x1, yazı],
+    ...]], ...]}. Satırdaki büyük boşluk ("Karar No: 1 ......... Karar Tarihi: 2") satırı parçalara böler."""
+    genislik = 0
+    satirlar: dict[tuple, list] = {}
+    paragraflar: dict[tuple, int] = {}
+    for n, satir in enumerate(tsv.splitlines()):
+        a = satir.split("\t")
+        if n == 0 or len(a) < 12 or not a[0].isdigit():
+            continue
+        seviye, blok, par, sat = int(a[0]), int(a[2]), int(a[3]), int(a[4])
+        sol, gen = int(a[6]), int(a[8])
+        if seviye == 1:
+            genislik = gen
+        elif seviye == 5 and a[11].strip():
+            paragraflar.setdefault((blok, par), len(paragraflar))
+            satirlar.setdefault((blok, par, sat), []).append((sol, sol + gen, a[11].strip()))
+    if not genislik or not satirlar:
+        return None
+    esik = BOSLUK_ORANI * genislik
+    sonuc = []
+    for (blok, par, _), kelimeler in satirlar.items():
+        parcalar: list[list] = []
+        for x0, x1, yazi in sorted(kelimeler):
+            if parcalar and x0 - parcalar[-1][1] <= esik:
+                parcalar[-1][1], parcalar[-1][2] = x1, parcalar[-1][2] + " " + yazi
+            else:
+                parcalar.append([x0, x1, yazi])
+        sonuc.append([paragraflar[(blok, par)], parcalar])
+    return {"g": genislik, "s": sonuc}
 
 

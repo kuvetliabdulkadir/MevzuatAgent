@@ -2,7 +2,8 @@
 
 Arşiv (arsiv_surumleri) ve rapora giren belgeler (kayit_okumalari) okunduktan sonra pdf_okuma.ocr_sinifi'ne kural
 eklenince eski okumalar eski görünümle kalır. Burada saklı görünümdeki düz OCR sayfaları yeni okumayla aynı düzene gelir:
-sayfanın görüntüsü, OCR yazısı altında açılır. Tablo/grafik sayfası (metin_duzen kuralları) hemen çizilir; düz yazı
+düz yazı sayfasında OCR yazısı, sayfanın görüntüsü altında açılır bölümde; tablo/grafik sayfasında görüntü, OCR yazısı
+altında açılır bölümde. Tablo/grafik sayfası (metin_duzen kuralları) hemen çizilir; düz yazı
 sayfasınınki ilk açılışta saklı PDF'ten (arsiv.goruntu_bul_ya_da_ciz), disk önceden dolmaz.
 
 Metin, sürüm ve arama dizini DEĞİŞMEZ: yeni sürüm ya da sahte "değişti" kaydı oluşmaz, sadece görünüm ve sayfa bilgisi.
@@ -26,11 +27,20 @@ log = logging.getLogger(__name__)
 
 AYAR_ANAHTARI = "gorunum_onarimi"
 # Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu, 3: tablo/grafik/şekil başlığı,
-# 4: taranmış her sayfa görüntüyle (düz yazı sayfasınınki ilk açılışta çizilir; kullanıcı kararı 2026-11-30).
-SURUM = 4
+# 4: taranmış her sayfa görüntüyle (düz yazı sayfasınınki ilk açılışta çizilir; kullanıcı kararı 2026-11-30),
+# 5: düz yazı sayfasında yazı önde, görüntü altında açılır bölümde (kullanıcı kararı 2026-11-30, "her yazı tablo gibi").
+SURUM = 5
 
 _BOLUM = re.compile(r'<section class="sayfa" data-sayfa="(\d+)">(.*?)</section>', re.DOTALL)
 _SAYFA_NO = re.compile(r'^<p class="sayfa-no">[^<]*</p>')
+# Sürüm 4 düzeni: görüntü önde, yazı altında açılır bölümde.
+_ESKI_TARAMA = re.compile(rf'(<figure class="{pdf_okuma.TARAMA_SINIFI}"><img [^>]*></figure>)'
+                          r'<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>(.*?)</details>', re.DOTALL)
+
+
+def yazi_one(gorunum: str) -> tuple[str, int]:
+    """Taranmış düz yazı sayfası (sürüm 4 düzeni): yazı öne, sayfanın görüntüsü altında açılır bölüme."""
+    return _ESKI_TARAMA.subn(lambda m: m.group(2) + pdf_okuma.SAYFA_ASLI + m.group(1) + "</details>", gorunum)
 
 
 def gerekli_mi(session: Session) -> bool:
@@ -82,6 +92,7 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
     """Düz OCR sayfaları sayfanın görüntüsüyle, OCR yazısı altında: tablo/grafik sayfasınınki hemen çizilir
     (ocr_goruntu, maile girer), düz yazı sayfasınınki ilk açılışta (pdf_okuma.tarama_gorunumu). (görünüm, sayfalar,
     değişen sayfa sayısı)."""
+    gorunum, one_alinan = yazi_one(gorunum)
     bilgi = {int(s.get("no") or 0): s for s in sayfalar}
     adaylar = {}
     for m in _BOLUM.finditer(gorunum):
@@ -92,7 +103,7 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
             continue
         adaylar[no] = (m, _neden(_satirlar(m.group(2))))
     if not adaylar or pdf is None or not pdf.exists():
-        return gorunum, sayfalar, 0
+        return gorunum, sayfalar, one_alinan
     klasor = _klasor(pdf)
     yeni_sayfalar = [dict(s) for s in sayfalar]
     yeni_bilgi = {int(s.get("no") or 0): s for s in yeni_sayfalar}
@@ -121,7 +132,7 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
         if belge is not None:
             belge.close()
     parcalar.append(gorunum[son:])
-    return "".join(parcalar), yeni_sayfalar, len(adaylar)
+    return "".join(parcalar), yeni_sayfalar, len(adaylar) + one_alinan
 
 
 def _ocr_sayfasi_var(sayfalar) -> bool:

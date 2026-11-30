@@ -247,6 +247,13 @@
 .arsiv-metin .sayfa-no { font-family: system-ui, sans-serif; font-size: 11px; color: #a8a29e; text-align: right; margin: 0; }
 .arsiv-metin .ocr-metni { font-family: system-ui, sans-serif; font-size: 12px; color: #57534e; margin: 0.3em 0 0.8em; }
 .arsiv-metin .ocr-metni summary { cursor: pointer; color: #78716c; }
+/* Taranmış düz yazı sayfası: satırlar sayfadaki yerinde (pdf_okuma.duzenli_gorunum), sayfanın aslı altında açılır. */
+.arsiv-metin .ocr-parcali { display: flex; text-indent: 0; }
+.arsiv-metin .ocr-parcali span { flex: 0 0 auto; padding-right: 0.5em; box-sizing: border-box; }
+.arsiv-metin .ocr-parcali span:last-child { padding-right: 0; }
+.arsiv-metin .ocr-girinti { text-indent: 0; }
+.arsiv-metin .sayfa-asli { font-family: system-ui, sans-serif; font-size: 12px; margin: 0.3em 0 0.8em; }
+.arsiv-metin .sayfa-asli summary { cursor: pointer; color: #78716c; }
 .arsiv-metin section.excel-sayfasi h4, .arsiv-metin section.slayt h4 { font-family: system-ui, sans-serif; color: #57534e; }
 
 /* Sürüm farkı: eklenen yeşil altı çizili, silinen kırmızı üstü çizili, yerinde. */

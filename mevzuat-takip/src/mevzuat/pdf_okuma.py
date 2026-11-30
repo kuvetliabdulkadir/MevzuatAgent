@@ -15,16 +15,18 @@ okunmadan kalıyordu (25 belgede 599 sayfa). OCR da 30 sayfada kesiliyordu (66 b
      satır satır ("hücre | hücre") yer alır, arama ve fark için.
   5. Bir sayfa okunamazsa (OCR zaman aşımı, Tesseract yok) sadece o sayfa "okunamadı" olur, belge kesilmez ve
      kalite "kusurlu" işaretlenir.
-  6. Taranmış (OCR'lı) her sayfa panelde sayfanın görüntüsüyle gösterilir, OCR yazısı altında açılır bölümde durur:
-     OCR dipnotta, damgada, numarada yanılabilir, sayfanın kendisi yanılmaz (kullanıcı kararı, 2026-11-30). Tablo,
-     grafik ve gürültülü sayfanın görüntüsü okurken çizilir (ocr_goruntu, maile de girer); düz yazı sayfasınınki
-     ilk açılışta saklı PDF'ten çizilir (tarama_gorunumu, arsiv.goruntu_bul_ya_da_ciz). Metin değişmez.
+  6. Taranmış düz yazı sayfası panelde OCR yazısıyla gösterilir; satırlar sayfadaki yerinde durur (ortalanmış, sağa
+     yaslı, aynı satırda solda ve sağda duran yazılar; Tesseract tsv, duzenli_gorunum). Sayfanın görüntüsü altında
+     açılır bölümdedir, ilk açılışta saklı PDF'ten çizilir (tarama_gorunumu, arsiv.goruntu_bul_ya_da_ciz). Tablo,
+     grafik ve gürültülü sayfa görüntüyle gösterilir, OCR yazısı altında açılır (ocr_goruntu, maile de girer).
+     Kullanıcı kararları 2026-11-30. Metin değişmez.
 Arşiv, günlük tarama ve rapora giren belgeler aynı okuyucuyu kullanır (arsiv_cekim.belge_oku).
 """
 
 import html as html_lib
 import json
 import logging
+import re
 import tempfile
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -128,10 +130,92 @@ def _goruntu_html(yol: str, alt: str, sinif: str = "sayfa-goruntusu") -> str:
 TARAMA_SINIFI = "sayfa-goruntusu tarama"  # ilk açılışta çizilen tam sayfa görüntüsü; maile girmez (kayit_okuma.parcalar)
 
 
+SAYFA_ASLI = '<details class="sayfa-asli"><summary>Sayfanın aslı (taranmış görüntü)</summary>'
+
+
 def tarama_gorunumu(yol: str, no: int, yazi: list[str]) -> list[str]:
-    """Taranmış düz yazı sayfası: sayfanın görüntüsü (dosyası ilk açılışta çizilir), OCR yazısı altında açılır."""
-    return [_goruntu_html(yol, f"s. {no}", TARAMA_SINIFI),
-            '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>' + "".join(yazi) + "</details>"]
+    """Taranmış düz yazı sayfası: OCR yazısı (satırlar sayfadaki yerinde), sayfanın görüntüsü altında açılır bölümde
+    (dosyası ilk açılışta çizilir). Kullanıcı kararı 2026-11-30: yazı önde, görüntü istenince."""
+    return yazi + [SAYFA_ASLI + _goruntu_html(yol, f"s. {no}", TARAMA_SINIFI) + "</details>"]
+
+
+# Satırın yeri: sol ve sağ kenardan boşluk, yazı alanının genişliğine oranla.
+ORTA_EN_AZ, ORTA_FARK, SAG_KENAR, SAG_EN_AZ, GIRINTI_EN_AZ = 0.12, 0.08, 0.04, 0.2, 0.25
+DOLU_SATIR = 0.03
+
+
+def _satir_sinifi(parcalar: list, sol: int, genislik: int) -> str:
+    if len(parcalar) > 1:
+        return "parcali"
+    bos_sol = (parcalar[0][0] - sol) / genislik
+    bos_sag = (sol + genislik - parcalar[0][1]) / genislik
+    if bos_sol > ORTA_EN_AZ and abs(bos_sol - bos_sag) < ORTA_FARK:
+        return "orta"
+    if bos_sag < SAG_KENAR and bos_sol > SAG_EN_AZ:
+        return "sag"
+    return "girinti" if bos_sol > GIRINTI_EN_AZ else "sol"
+
+
+def duzenli_gorunum(duzen: dict) -> str:
+    """OCR sayfasının görünümü, satırlar sayfadaki yerinde: ortalanmış ve sağa yaslı satırlar öyle, aynı satırda solda ve
+    sağda duran yazılar ("Karar No: … Karar Tarihi: …", imza blokları) yan yana. Sola yaslı satırlar paragraf olarak
+    birleşir (metin_duzen.satirlari_birlestir), yapı ve başlık sınıfları (html_okuma.paragraf_html) korunur."""
+    satirlar = [(p, parcalar) for p, parcalar in duzen.get("s") or [] if parcalar]
+    if not satirlar:
+        return ""
+    sol = min(parcalar[0][0] for _, parcalar in satirlar)
+    genislik = max(max(parcalar[-1][1] for _, parcalar in satirlar) - sol, 1)
+    cikti: list[str] = []
+    bekleyen: list[str] = []
+    onceki_par = None
+    dolu = False  # önceki satır sağ kenara kadar dolu: sonraki satır aynı paragrafın devamı
+
+    def bosalt() -> None:
+        if bekleyen:
+            # Büyük harfli başlık da sayfada solda duruyor, ortalanmaz.
+            html = html_okuma.duz_metinden_gorunum(md.satirlari_birlestir("\n".join(bekleyen)))
+            cikti.append(html.replace('<p class="baslik orta">', '<p class="baslik">'))
+            bekleyen.clear()
+
+    def yuzde(x: float) -> str:
+        return f"{max(0.0, min(100.0, 100 * x / genislik)):.1f}%"
+
+    for par, parcalar in satirlar:
+        sinif = _satir_sinifi(parcalar, sol, genislik)
+        if sinif == "sol":
+            yazi = parcalar[0][2]
+            if (dolu and bekleyen and bekleyen[-1] and not re.search(r"\w-$", bekleyen[-1])
+                    and not md._yapi_satiri(yazi) and not md._baslik_satiri(yazi)):
+                bekleyen[-1] += " " + yazi  # iki yana yaslı paragrafın devamı (büyük harfle başlasa da)
+            else:
+                if onceki_par is not None and par != onceki_par:
+                    bekleyen.append("")  # Tesseract'ın paragraf sınırı
+                bekleyen.append(yazi)
+            onceki_par = par
+            dolu = (sol + genislik - parcalar[0][1]) / genislik < DOLU_SATIR
+            continue
+        bosalt()
+        onceki_par, dolu = None, False
+        if sinif == "parcali":
+            hucreler = []
+            for n, (x0, _, yazi) in enumerate(parcalar):
+                bitis = parcalar[n + 1][0] if n + 1 < len(parcalar) else sol + genislik
+                bas = f"margin-left:{yuzde(x0 - sol)};" if n == 0 else ""
+                hucreler.append(f'<span style="{bas}width:{yuzde(bitis - x0)}">'
+                                f'{html_lib.escape(md.paragraflari_duzenle(yazi), quote=False)}</span>')
+            cikti.append('<p class="ocr-parcali">' + "".join(hucreler) + "</p>")
+            continue
+        yazi = md.paragraflari_duzenle(parcalar[0][2])
+        html = html_okuma.paragraf_html(yazi)
+        if html.startswith('<p class="baslik orta">'):
+            html = html.replace("baslik orta", "baslik" if sinif == "girinti" else f"baslik {sinif}", 1)
+        else:
+            html = f'<p class="{"ocr-girinti" if sinif == "girinti" else sinif}">{html_lib.escape(yazi, quote=False)}</p>'
+        if sinif == "girinti":
+            html = html.replace("<p ", f'<p style="padding-left:{yuzde(parcalar[0][0] - sol)}" ', 1)
+        cikti.append(html)
+    bosalt()
+    return "\n".join(c for c in cikti if c)
 
 
 def sayfayi_ciz(pdf_yolu: Path, no: int, hedef: Path) -> None:
@@ -160,8 +244,14 @@ class _Onbellek:
     def al(self, no: int) -> str | None:
         return self.veri.get(str(no))
 
-    def koy(self, no: int, metin: str) -> None:
+    def duzen(self, no: int) -> dict | None:
+        """Satırların sayfadaki yeri (ocr.satir_duzeni); eski önbellekte yok."""
+        return self.veri.get(f"d{no}")
+
+    def koy(self, no: int, metin: str, duzen: dict | None = None) -> None:
         self.veri[str(no)] = metin
+        if duzen:
+            self.veri[f"d{no}"] = duzen
         if self.yol:
             self.yol.parent.mkdir(parents=True, exist_ok=True)
             gecici = self.yol.with_suffix(".yaziliyor")
@@ -186,6 +276,7 @@ class _Okunus:
     bilgi: dict[int, dict] = field(default_factory=dict)
     arama: dict[int, str] = field(default_factory=dict)
     kusurlar: list[str] = field(default_factory=list)
+    duzen: dict[int, dict] = field(default_factory=dict)  # OCR sayfasında satırların yeri (ocr.satir_duzeni)
 
     def goruntu_yolu(self, i: int, ek: str = "") -> str:
         return f"{self.goruntu_klasoru}/s{i + 1}{ek}.png"
@@ -230,7 +321,7 @@ def pdf_oku(pdf_yolu: Path, kok: Path, goruntu_klasoru: str, onbellek_yolu: Path
     if ocr_gereken:
         acik = ocr.ocr_kullanilabilir() if ocr_acik is None else ocr_acik
         sonuclar = _ocr_calistir(pdf_yolu, [i for i, _ in ocr_gereken], acik, paralel or ocr.paralel_sayisi(),
-                                 _Onbellek(onbellek_yolu))
+                                 _Onbellek(onbellek_yolu), o.duzen)
         _ocr_sonuclarini_yaz(o, ocr_gereken, sonuclar)
     sirali = range(sayfa_sayisi)
     metin = "\n\n".join(o.metin[i] for i in sirali if o.metin.get(i))
@@ -326,10 +417,13 @@ def _yazili_sayfa(sayfa, i: int, o: _Okunus) -> tuple[list[str], list[str]]:
 
 
 def _ocr_calistir(pdf_yolu: Path, sayfalar: list[int], acik: bool, paralel: int,
-                  onbellek: _Onbellek) -> dict[int, str | Exception]:
+                  onbellek: _Onbellek, duzenler: dict[int, dict] | None = None) -> dict[int, str | Exception]:
     """Sayfaları OCR'lar (paralel), sonucu önbelleğe yazar. Önbellekte olanlar yeniden okunmaz. Okunamayan sayfanın
-    sonucu hata nesnesidir; OCR kapalıysa önbellekte olmayan sayfa sonuçta hiç yer almaz."""
+    sonucu hata nesnesidir; OCR kapalıysa önbellekte olmayan sayfa sonuçta hiç yer almaz. Satırların sayfadaki yeri
+    (varsa) `duzenler`e yazılır."""
+    duzenler = {} if duzenler is None else duzenler
     sonuclar: dict[int, str | Exception] = {i: o for i in sayfalar if (o := onbellek.al(i)) is not None}
+    duzenler.update({i: d for i in sonuclar if (d := onbellek.duzen(i))})
     bekleyen = [i for i in sayfalar if i not in sonuclar]
     if not (bekleyen and acik):
         return sonuclar
@@ -341,8 +435,12 @@ def _ocr_calistir(pdf_yolu: Path, sayfalar: list[int], acik: bool, paralel: int,
             def topla(bitene_kadar: bool) -> None:
                 for no in [n for n in isler if bitene_kadar or isler[n].done()]:
                     try:
-                        sonuclar[no] = isler.pop(no).result()
-                        onbellek.koy(no, sonuclar[no])
+                        sonuc = isler.pop(no).result()
+                        metin, duzen = sonuc if isinstance(sonuc, tuple) else (sonuc, None)
+                        sonuclar[no] = metin
+                        if duzen:
+                            duzenler[no] = duzen
+                        onbellek.koy(no, metin, duzen)
                     except Exception as e:
                         sonuclar[no] = e
                     (Path(tmp) / f"{no}.png").unlink(missing_ok=True)
@@ -354,7 +452,7 @@ def _ocr_calistir(pdf_yolu: Path, sayfalar: list[int], acik: bool, paralel: int,
                 except Exception as e:
                     sonuclar[i] = e
                     continue
-                isler[i] = havuz.submit(ocr.goruntu_oku, png, ocr.SAYFA_ZAMAN_ASIMI, paralel > 1)
+                isler[i] = havuz.submit(ocr.goruntu_oku, png, ocr.SAYFA_ZAMAN_ASIMI, paralel > 1, duzen=True)
                 # Diskte en fazla 2 x paralel sayfa görüntüsü dursun: en eski iş bitene kadar bekle.
                 while len(isler) >= 2 * paralel:
                     isler[next(iter(isler))].exception()
@@ -430,7 +528,8 @@ def _ocr_sonuclarini_yaz(o: _Okunus, gereken: list[tuple[int, str]], sonuclar: d
                 bilgi["uyari"].append(uyari)
             if sinif == "ocr":
                 o.duz_sayfa(i, md.satirlari_birlestir(sonuc))
-                o.gorunum[i] = tarama_gorunumu(o.goruntu_yolu(i), i + 1, o.gorunum[i])
+                yazi = [duzenli_gorunum(o.duzen[i])] if o.duzen.get(i) else o.gorunum[i]
+                o.gorunum[i] = tarama_gorunumu(o.goruntu_yolu(i), i + 1, yazi)
                 continue
             yol = o.goruntu_yolu(i)
             if not (o.kok / yol).exists():
