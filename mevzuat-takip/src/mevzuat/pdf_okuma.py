@@ -165,7 +165,17 @@ KENARLI_SATIR = 3
 
 
 def _okunamaz_satir(yazi: str) -> bool:
-    return md.bozuk_satir_mi(yazi) or md.anlamsiz_satir_mi(yazi) or md._kisa_gurultu(yazi)
+    # anlamsiz_satir_mi rakamlı parçaları saymaz; "E.2015/41, K.2017/98, § 182;" gibi atıf satırında iki "§" yeter.
+    # Satırın çoğu sözlükte ya da rakamlıysa okunurdur (cop_orani).
+    return (md.bozuk_satir_mi(yazi) or md._kisa_gurultu(yazi)
+            or (md.anlamsiz_satir_mi(yazi) and md.cop_orani(yazi)[0] >= 0.5))
+
+
+def _duz_yazi_satiri(parcalar: list) -> bool:
+    """Cümle satırı: tek parça (tablo satırı sütun boşluklarıyla parçalı gelir), en az 6 kelime, çoğu sözlükte ya da
+    rakamlı. Altı çizili paragrafın çizgileri tablo sanılmasın."""
+    yazi = parcalar[0][2]
+    return len(parcalar) == 1 and len(yazi.split()) >= 6 and md.cop_orani(yazi)[0] < 0.25
 
 
 def okunamayan_bolgeler(satirlar: list[str]) -> list[tuple[int, int]]:
@@ -257,6 +267,8 @@ def duzenli_gorunum(duzen: dict, kes=None, tablolar: list[tuple[float, float]] =
     kesimler: dict[int, list] = {}  # satır numarası -> o satırdan önce gösterilecek kesimler ([üst, alt] ya da None)
     for ust, alt in tablolar if boy else ():
         icinde = [n for n, m in enumerate(merkez) if m is not None and ust <= m <= alt]
+        if icinde and sum(_duz_yazi_satiri(satirlar[n][1]) for n in icinde) >= 0.6 * len(icinde):
+            continue  # çizgiler arası düzgün okunmuş cümleler: altı çizili yazı, tablo değil
         atla.update(icinde)
         yer = icinde[0] if icinde else next((n for n, m in enumerate(merkez) if m is not None and m > alt), len(satirlar))
         kesimler.setdefault(yer, []).append((ust, alt, TABLO_PAYI))  # çizgiden çizgiye, üstteki yazı girmesin

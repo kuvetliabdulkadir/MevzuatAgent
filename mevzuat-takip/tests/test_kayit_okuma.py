@@ -456,6 +456,12 @@ def test_okunamayan_bolge_ve_cizgili_tablo_goruntu_olarak_kesilir():
                                          [2, [[100, 600, "Fiyatlara vergi eklenir."]], 450, 480]]}
     html = pdf_okuma.duzenli_gorunum(duzen, lambda ust, alt, pay=0: "<figure>T</figure>", tablolar)
     assert "Benzin" not in html and html.index("aşağıdadır.") < html.index("<figure>T</figure>") < html.index("vergi")
+    # Altı çizili paragraf: çizgiler arasında düzgün cümleler var, tablo sayılmaz, yazı olarak kalır.
+    duzen["s"][1][1][0][2] = "belirlenen kıdem tazminatlarının yıllık miktarı Devlet memurlarına ödenecek ikramiyeyi geçemez."
+    html = pdf_okuma.duzenli_gorunum(duzen, lambda ust, alt, pay=0: "<figure>T</figure>", tablolar)
+    assert "<figure>T</figure>" not in html and "ikramiyeyi geçemez." in html
+    # Atıf satırı ("§" OCR'da "$") okunamaz satır değil.
+    assert not pdf_okuma._okunamaz_satir("E.2015/41, K.2017/98, 4/5/2017, $ 182; E.2019/110, K.2021/85, 11/11/2021, $ 21;")
 
 
 def test_onarim_bir_kez_calisir_metne_dokunmaz(engine, tmp_path):
