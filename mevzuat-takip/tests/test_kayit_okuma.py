@@ -378,6 +378,25 @@ def test_surum4_tarama_duzeni_yazi_one_alinir():
     assert go.gorunumu_onar(eski, sayfalar, None, Path("."))[::2] == (yeni, 1)  # PDF'siz de yapılır
 
 
+def test_sadece_gurultulu_duz_yazi_sayfasi_yaziya_doner():
+    from mevzuat import gorunum_onarimi as go, html_okuma, pdf_okuma
+    duz = "\n".join(["104. Açıklanan nedenlerle itiraz konusu kuralın Anayasa'ya aykırı olduğuna karar verilmiştir."] * 6)
+    bolum = ('<section class="sayfa" data-sayfa="{n}"><p class="sayfa-no">s. {n}</p>\n'
+             '<figure class="sayfa-goruntusu"><img data-yol="goruntu/ab/s{n}.png" alt="s. {n}"></figure>\n'
+             '<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>{y}</details></section>')
+    gorunum = (bolum.format(n=1, y=html_okuma.duz_metinden_gorunum(duz))
+               + bolum.format(n=2, y=html_okuma.duz_metinden_gorunum(GRAFIK_TABLO)))
+    sayfalar = [{"no": n, "yontem": "ocr_goruntu", "goruntu": f"goruntu/ab/s{n}.png", "uyari": ["OCR gürültülü (%17)"]}
+                for n in (1, 2)]
+    yeni, yeni_sayfalar, n = go.gurultuluyu_yaziya(gorunum, sayfalar)
+    assert n == 1 and sayfalar[0]["yontem"] == "ocr_goruntu"  # girdi bozulmaz
+    assert [s["yontem"] for s in yeni_sayfalar] == ["ocr", "ocr_goruntu"]  # grafik/tablo sayfası görüntü kalır
+    b1 = yeni.split("</section>")[0]
+    assert b1.index("104. Açıklanan") < b1.index('<details class="sayfa-asli">') < b1.index(pdf_okuma.TARAMA_SINIFI)
+    assert go.gurultuluyu_yaziya(yeni, yeni_sayfalar)[2] == 0
+    assert pdf_okuma.ocr_sinifi(duz + "\n«$<> ¢ £ §")[0] == "ocr"
+
+
 TSV = "\n".join([
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
     "1\t1\t0\t0\t0\t0\t0\t0\t1600\t2200\t-1\t",

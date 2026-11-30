@@ -28,8 +28,9 @@ log = logging.getLogger(__name__)
 AYAR_ANAHTARI = "gorunum_onarimi"
 # Kural değişirse artırılır, onarım bir kez daha çalışır. 2: çizgisiz sayı tablosu, 3: tablo/grafik/şekil başlığı,
 # 4: taranmış her sayfa görüntüyle (düz yazı sayfasınınki ilk açılışta çizilir; kullanıcı kararı 2026-11-30),
-# 5: düz yazı sayfasında yazı önde, görüntü altında açılır bölümde (kullanıcı kararı 2026-11-30, "her yazı tablo gibi").
-SURUM = 5
+# 5: düz yazı sayfasında yazı önde, görüntü altında açılır bölümde (kullanıcı kararı 2026-11-30, "her yazı tablo gibi"),
+# 6: sadece gürültü (damga, imza) yüzünden görüntüyle gösterilen düz yazı sayfası da yazıyla.
+SURUM = 6
 
 _BOLUM = re.compile(r'<section class="sayfa" data-sayfa="(\d+)">(.*?)</section>', re.DOTALL)
 _SAYFA_NO = re.compile(r'^<p class="sayfa-no">[^<]*</p>')
@@ -41,6 +42,42 @@ _ESKI_TARAMA = re.compile(rf'(<figure class="{pdf_okuma.TARAMA_SINIFI}"><img [^>
 def yazi_one(gorunum: str) -> tuple[str, int]:
     """Taranmış düz yazı sayfası (sürüm 4 düzeni): yazı öne, sayfanın görüntüsü altında açılır bölüme."""
     return _ESKI_TARAMA.subn(lambda m: m.group(2) + pdf_okuma.SAYFA_ASLI + m.group(1) + "</details>", gorunum)
+
+
+_GORUNTU_SAYFASI = re.compile(r'^(<p class="sayfa-no">[^<]*</p>)\s*<figure class="sayfa-goruntusu">(<img [^>]*>)</figure>\s*'
+                              r'<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>(.*)</details>\s*$',
+                              re.DOTALL)
+
+
+def gurultuluyu_yaziya(gorunum: str, sayfalar: list[dict]) -> tuple[str, list[dict], int]:
+    """Sadece "OCR gürültülü" yüzünden görüntüyle gösterilen sayfa (sürüm 6 öncesi kural): yazısı başka bir görüntü
+    kuralına (tablo, grafik, az yazı) takılmıyorsa yazı öne, görüntü altında açılır bölüme. Görüntü dosyası yerinde
+    kalır (sayfa bilgisinde yolu durur), maile girmez (tarama sınıfı)."""
+    bilgi = {int(s.get("no") or 0): s for s in sayfalar}
+    yeni_sayfalar, degisen, parcalar, son = None, 0, [], 0
+    for m in _BOLUM.finditer(gorunum):
+        s = bilgi.get(int(m.group(1)))
+        uyarilar = (s or {}).get("uyari") or []
+        if s is None or s.get("yontem") != "ocr_goruntu" or not any(u.startswith("OCR gürültülü") for u in uyarilar):
+            continue
+        b = _GORUNTU_SAYFASI.match(m.group(2))
+        if b is None or pdf_okuma.ocr_sinifi(_satirlar(b.group(3)))[0] != "ocr":
+            continue
+        img = b.group(2)
+        yeni_ic = (b.group(1) + b.group(3) + pdf_okuma.SAYFA_ASLI
+                   + f'<figure class="{pdf_okuma.TARAMA_SINIFI}">{img}</figure></details>')
+        parcalar += [gorunum[son:m.start(2)], yeni_ic]
+        son = m.end(2)
+        if yeni_sayfalar is None:
+            yeni_sayfalar = [dict(x) for x in sayfalar]
+        for x in yeni_sayfalar:
+            if int(x.get("no") or 0) == int(m.group(1)):
+                x["yontem"] = "ocr"
+        degisen += 1
+    if not degisen:
+        return gorunum, sayfalar, 0
+    parcalar.append(gorunum[son:])
+    return "".join(parcalar), yeni_sayfalar, degisen
 
 
 def gerekli_mi(session: Session) -> bool:
@@ -93,6 +130,8 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
     (ocr_goruntu, maile girer), düz yazı sayfasınınki ilk açılışta (pdf_okuma.tarama_gorunumu). (görünüm, sayfalar,
     değişen sayfa sayısı)."""
     gorunum, one_alinan = yazi_one(gorunum)
+    gorunum, sayfalar, yaziya_donen = gurultuluyu_yaziya(gorunum, sayfalar)
+    one_alinan += yaziya_donen
     bilgi = {int(s.get("no") or 0): s for s in sayfalar}
     adaylar = {}
     for m in _BOLUM.finditer(gorunum):
@@ -136,7 +175,7 @@ def gorunumu_onar(gorunum: str, sayfalar: list[dict], pdf: Path | None, kok: Pat
 
 
 def _ocr_sayfasi_var(sayfalar) -> bool:
-    return any(s.get("yontem") == "ocr" for s in (sayfalar or []))
+    return any(s.get("yontem") in ("ocr", "ocr_goruntu") for s in (sayfalar or []))
 
 
 def onar(session: Session, kok: Path, ilerle=lambda i, t: None) -> dict:

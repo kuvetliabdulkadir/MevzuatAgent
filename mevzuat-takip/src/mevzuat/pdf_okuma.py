@@ -18,7 +18,8 @@ okunmadan kalıyordu (25 belgede 599 sayfa). OCR da 30 sayfada kesiliyordu (66 b
   6. Taranmış düz yazı sayfası panelde OCR yazısıyla gösterilir; satırlar sayfadaki yerinde durur (ortalanmış, sağa
      yaslı, aynı satırda solda ve sağda duran yazılar; Tesseract tsv, duzenli_gorunum). Sayfanın görüntüsü altında
      açılır bölümdedir, ilk açılışta saklı PDF'ten çizilir (tarama_gorunumu, arsiv.goruntu_bul_ya_da_ciz). Tablo,
-     grafik ve gürültülü sayfa görüntüyle gösterilir, OCR yazısı altında açılır (ocr_goruntu, maile de girer).
+     grafik ve kroki sayfası görüntüyle gösterilir, OCR yazısı altında açılır (ocr_goruntu, maile de girer).
+     Gürültülü (damga, imza) ama düz yazı sayfası yazıyla gösterilir.
      Kullanıcı kararları 2026-11-30. Metin değişmez.
 Arşiv, günlük tarama ve rapora giren belgeler aynı okuyucuyu kullanır (arsiv_cekim.belge_oku).
 """
@@ -49,7 +50,7 @@ GORUNTU_DPI = 150  # panelde gösterilen sayfa/tablo görüntüsü
 TABLO_BOS_ORANI = 0.5
 TABLO_ARAMA_EN_FAZLA_CIZGI = 3000
 # OCR sayfası sınıfları (metin_duzen.cop_orani; 2026-11-22 ölçümü: temiz OCR < 0,10, taranmış tablo/harita 0,15-0,35).
-GURULTULU_COP = 0.15  # bundan fazlası: panelde sayfa görüntüsü, OCR yazısı metinde
+GURULTULU_COP = 0.15  # bundan fazlası: sayfa bilgisine "OCR gürültülü" uyarısı (yazı yine önde gösterilir)
 GORSEL_COP = 0.35  # bundan fazlası: görsel/harita, OCR yazısı sadece aramada
 AZ_YAZI = 40  # bundan az parçalı OCR sayfası (kroki, şekil) görüntüyle gösterilir
 ANLAMSIZ_UYARISI = "okunamayan grafik ya da tablo"
@@ -473,8 +474,9 @@ def _cumle_satiri_mi(satir: str) -> bool:
 def ocr_sinifi(sonuc: str) -> tuple[str, str | None]:
     """OCR sonucunun sınıfı ve uyarısı (çöp oranı ölçümüyle, GURULTULU_COP / GORSEL_COP):
     "gorsel"       harita, fotoğraf: yazı anlamsız, metne girmez, sadece arama; panelde sayfa görüntüsü
-    "ocr_goruntu"  taranmış tablo, kroki, az yazılı ya da gürültülü sayfa: panelde görüntü, yazı metinde
-    "ocr"          düz OCR metni"""
+    "ocr_goruntu"  taranmış tablo, kroki, az yazılı sayfa: panelde görüntü, yazı metinde
+    "ocr"          düz OCR metni. Gürültü (damga, imza, kenar lekesi) tek başına görüntü sebebi değildir, yazı önde
+                   gösterilir, uyarısı yazılır (kullanıcı kararı 2026-11-30: 3.084 düz yazı sayfası resim çıkıyordu)."""
     cop, parca = md.cop_orani(sonuc)
     if not sonuc.strip() or cop >= GORSEL_COP or md.anlamsiz_mi(sonuc, en_az_kelime=20):
         return "gorsel", None
@@ -484,8 +486,6 @@ def ocr_sinifi(sonuc: str) -> tuple[str, str | None]:
     # sayfası) metin olarak kalır. Büyük harfli başlık satırı ("MERSİN İLİ ... KOORDİNAT ÇİZELGESİ") cümle sayılmaz.
     if parca < AZ_YAZI and not any(_cumle_satiri_mi(s) for s in sonuc.split("\n")):
         return "ocr_goruntu", "az yazılı sayfa"
-    if cop >= GURULTULU_COP:
-        return "ocr_goruntu", f"OCR gürültülü (%{cop * 100:.0f})"
     # Çizgisiz tablo ya da grafik: satırlar anlamsız kısa parçalarla dolu (tuhaf işaret yığını yok, çöp oranı düşük).
     if md.anlamsiz_satir_sayisi(sonuc) >= md.ANLAMSIZ_SATIR_ESIGI:
         return "ocr_goruntu", ANLAMSIZ_UYARISI
@@ -495,7 +495,11 @@ def ocr_sinifi(sonuc: str) -> tuple[str, str | None]:
     # Sayfada tablo/grafik/şekil başlığı var: içeriği ne olursa olsun düzen OCR'da kaybolur.
     if md.gorsel_basligi_var_mi(sonuc):
         return "ocr_goruntu", BASLIK_UYARISI
-    return "ocr", None
+    return "ocr", (gurultu_uyarisi(cop) if cop >= GURULTULU_COP else None)
+
+
+def gurultu_uyarisi(cop: float) -> str:
+    return f"OCR gürültülü (%{cop * 100:.0f})"
 
 
 class OcrSiniri(Exception):
