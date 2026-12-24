@@ -85,6 +85,31 @@ def test_html_liste_ve_icerik_secicisi_bulunur():
     kaynak_olustur("deneme", "html", a, "Deneme")  # kaydedilecek ayar taramada da kurulabilir
 
 
+def _pdfli_liste(pdf_yollari):
+    liste = "".join(f"<li class='kalem'><a href='{pdf_yollari.get(y, y)}'>{b}</a><span class='tarih'>{t}</span></li>"
+                    for y, b, t, _ in DUYURULAR)
+    return _sayfa(f"<ul class='duyurular'>{liste}</ul>")
+
+
+def test_duyurulari_pdf_olan_liste_bulunur():
+    """Takasbank (24.12.2026): duyuru linkleri doğrudan PDF'e gidiyor, sayfada metin alanı aranmaz."""
+    pdf = {y: f"/belge{y}.pdf" for y, *_ in DUYURULAR}
+    client, _ = _site({"/duyurular": _pdfli_liste(pdf), **{p: (200, "application/pdf", b"%PDF-1.7 x") for p in pdf.values()}})
+    sonuc = bul(f"{SITE}/duyurular", client)
+    assert sonuc["bulundu"] and sonuc["tip"] == "html", sonuc["adimlar"]
+    assert sonuc["ayarlar"]["icerik"] == "body" and "PDF" in sonuc["icerik_ornegi"]
+    kaynak_olustur("deneme", "html", sonuc["ayarlar"], "Deneme")
+
+
+def test_pdf_ve_sayfa_karisik_listede_secici_sayfalardan_bulunur():
+    # En yeni duyuru PDF, uzantısız adresten gelse de sayfa sanılmaz.
+    client, _ = _site({"/duyurular": _pdfli_liste({"/d/1": "/belge/1"}), **_detaylar(),
+                       "/belge/1": (200, "application/octet-stream", b"%PDF-1.7 x")})
+    sonuc = bul(f"{SITE}/duyurular", client)
+    assert sonuc["bulundu"], sonuc["adimlar"]
+    assert sonuc["ayarlar"]["icerik"] == "div.icerik"
+
+
 def test_butun_kutusu_link_olan_liste():
     """Rekabet Kurumu düzeni: her duyuru bir <a>, içinde tablo; başlık hücresi özetten önce, tarih ayrı hücrede."""
     liste = "".join(

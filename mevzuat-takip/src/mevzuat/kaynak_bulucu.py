@@ -175,7 +175,7 @@ def _rss(client, sayfa: _Sayfa, agac: HTMLParser | None, cozumle) -> dict:
             return {"tip": "rss", "ayarlar": {"akis_url": akis.url},
                     "aciklama": "Sitenin duyuru akışı (RSS/Atom) bulundu; site tasarımı değişse de bozulmaz.",
                     "ornekler": [_ornek(o.baslik, o.tarih, o.url) for o in ogeler[:ORNEK_SAYISI]],
-                    "icerik_urls": [(o.url, o.baslik) for o in ogeler[:ICERIK_SAYFA_SAYISI]]}
+                    "icerik_urls": _icerik_urls(ogeler)}
     raise _Yok("RSS/Atom akışı yok")
 
 
@@ -362,6 +362,12 @@ def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
     raise _Yok("sayfada tekrar eden \"tarih + başlık linki\" kutuları bulunamadı")
 
 
+# Metin alanının aranacağı duyurular, doğrudan PDF'e gidenler en sona (onlarda aranacak sayfa yok).
+def _icerik_urls(ogeler) -> list[tuple[str, str]]:
+    sirali = sorted(ogeler, key=lambda o: urlsplit(o.url).path.lower().endswith(".pdf"))
+    return [(o.url, o.baslik) for o in sirali[:ICERIK_SAYFA_SAYISI]]
+
+
 # Düğümün metni, boş olmayan satırlar listesi olarak.
 def _satirlar(d: Node) -> list[str]:
     return [s for s in (" ".join(x.split()) for x in d.text(separator="\n").splitlines()) if s]
@@ -427,14 +433,22 @@ def _basligi_iceriyor(metin: str, baslik: str) -> bool:
 def icerik_secicisi_bul(client, duyurular: list[tuple[str, str]], cozumle) -> tuple[str, str]:
     """Bütün duyuru sayfalarında (adres ve başlık) o sayfanın kendi metnini bulan seçiciyi ve ilk sayfadan bir parçayı döner.
     Sayfalar karşılaştırılır, her sayfada aynı olan metin (menü gibi) içerik sayılmaz."""
-    sayfalar, basliklar = [], []
+    sayfalar, basliklar, belge_var = [], [], False
     # İlk 3 duyuru sayfasını indir.
     for u, baslik in duyurular[:ICERIK_SAYFA_SAYISI]:
         try:
-            sayfalar.append(_getir(client, u, cozumle, ("https", "http")).html)
-            basliklar.append(baslik)
+            sayfa = _getir(client, u, cozumle, ("https", "http"))
         except (httpx.HTTPError, ValueError, _Yok):
             continue
+        # Duyuru web sayfası değil doğrudan PDF, metni taramada belgenin kendisinden okunur.
+        if "pdf" in sayfa.tur or sayfa.veri[:5] == b"%PDF-":
+            belge_var = True
+            continue
+        sayfalar.append(sayfa.html)
+        basliklar.append(baslik)
+    # Bütün duyurular PDF ise seçici kullanılmaz, ileride sayfa olarak gelen bir duyurunun tamamı okunsun.
+    if not sayfalar and belge_var:
+        return "body", "Duyurular doğrudan PDF belgesi, metin taramada belgeden okunur."
     if not sayfalar:
         raise _Yok("duyuru sayfaları açılamadı")
     # Her sayfanın ağacını hazırla (kod blokları ve gizli öğeler silinmiş).
@@ -484,7 +498,7 @@ def _html(client, sayfa: _Sayfa, agac: HTMLParser | None, cozumle) -> dict:
             "aciklama": f"Sayfadaki duyuru listesi okundu ({len(ogeler)} duyuru). Site tasarımı değişirse "
                         "ayarların güncellenmesi gerekir.",
             "ornekler": [_ornek(o.baslik, o.tarih, o.url) for o in ogeler[:ORNEK_SAYISI]],
-            "icerik_urls": [(o.url, o.baslik) for o in ogeler[:ICERIK_SAYFA_SAYISI]]}
+            "icerik_urls": _icerik_urls(ogeler)}
 
 
 # ---- hepsi ---------------------------------------------------------------------------------------------
