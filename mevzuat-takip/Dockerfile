@@ -44,7 +44,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ins
 
 # Playwright'ın sürümüne uyan arayüzsüz Chromium. Root olmayan kullanıcı da okuyabilsin diye ortak klasörde.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN /app/.venv/bin/playwright install --with-deps --only-shell chromium \
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && /app/.venv/bin/playwright install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 
 COPY alembic.ini ./
