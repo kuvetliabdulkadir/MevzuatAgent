@@ -12,6 +12,7 @@ tarama anında tekrar kontrol yapılmaz. Ama adresi sadece giriş yapmış onayl
 # Paneldeki "Kaynaklar" sayfasının arkasındaki iş, kaynak ekleme/düzenleme/kaldırma, her tipin form alanları,
 # adres güvenlik kontrolü ve "kaydetmeden dene" (son 7 günü veritabanına yazmadan tarayıp gösterme).
 
+import json
 import re
 import socket
 from collections.abc import Callable
@@ -399,6 +400,10 @@ def dene(tip: str, form: KaynakFormu, konular: list[Konu], aktif_konular: set[st
     # Siteye ulaşılamadıysa anlaşılır hata.
     except httpx.HTTPError as e:
         raise ValueError(f"Kaynağa ulaşılamadı ya da cevap beklenmedik: {e!r}") from e
+    # JSON beklenen adres başka bir şey (genelde HTML sayfası) verdi: kaynak tipi yanlış seçilmiş.
+    except json.JSONDecodeError as e:
+        raise ValueError("Bu adres JSON API değil, büyük olasılıkla normal bir web sayfası. Kaynağı \"Düz HTML sayfası\" "
+                         "ya da (varsa) \"RSS/Atom akışı\" tipiyle ekleyin.") from e
     # Cevap beklenen yapıda değilse (yanlış tip/ayar) anlaşılır hata.
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"Kaynağın cevabı bu tipe uymuyor (ayar yanlış olabilir): {e!r}") from e

@@ -107,6 +107,18 @@ def ayarlari_dogrula(kaynaklar: list[Kaynak], konular: list[Konu], izlenenler: l
             raise ValueError(f"izlenen_mevzuat.toml: {izlenen.ad!r} için tanımsız konu: {izlenen.konu!r}")
 
 
+# Çalışan sisteme sonradan eklenen kaynağın ilk taraması bu kadar gün geriye bakar. Paneldeki "Dene" ile aynı süre
+# (kaynak_yonetimi.DENE_GUN): denemede görülen duyurular ilk taramada da gelir.
+ILK_TARAMA_GUN = 7
+
+
+def _ilk_checkpoint(session: Session, kaynak: Kaynak, calisma: Calisma, bugun: date, simdi: datetime) -> str | None:
+    """Hiç taranmamış kaynağın başlangıcı. Sistemin ilk çalışmasında geçmiş taranmaz."""
+    if session.scalar(select(Calisma.id).where(Calisma.id < calisma.id).limit(1)) is None:
+        return None
+    return kaynak.geriye_checkpoint(bugun, simdi, ILK_TARAMA_GUN)
+
+
 # Tek bir kaynağı tarar, checkpoint'ten devam eder, yeni kayıtları ekler, checkpoint'i ilerletir.
 def _kaynagi_tara(session, client, kaynak: Kaynak, konular, calisma, bugun, simdi) -> dict:
     # Bu kaynağın "en son nerede kaldık" bilgisi (ilk kez taranıyorsa None).
@@ -114,7 +126,8 @@ def _kaynagi_tara(session, client, kaynak: Kaynak, konular, calisma, bugun, simd
     yeni = 0
     bilgi: dict = {}
     # Kaynağın tara fonksiyonu sonuçları adım adım veriyor, her adımı işle.
-    for adim in kaynak.tara(client, durum.checkpoint if durum else None, bugun, simdi):
+    baslangic = durum.checkpoint if durum else _ilk_checkpoint(session, kaynak, calisma, bugun, simdi)
+    for adim in kaynak.tara(client, baslangic, bugun, simdi):
         # Adımdaki her kaydı ekle, yeni olanları say. True burada 1 sayılır.
         for taslak in adim.kayitlar:
             yeni += _ekle(session, kaynak, taslak, konular, calisma)
