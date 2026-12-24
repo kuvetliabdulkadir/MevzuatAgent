@@ -47,6 +47,13 @@ YAZI_ESIGI = 30  # sayfada bundan az yazı varsa boş sayılır
 # gövde resimdir (resim sayfanın %19'u, fixtures/rg_20261001-3-2_taranmis.pdf).
 KARISIK_YAZI_ESIGI = 200
 KARISIK_RESIM_ORANI = 0.05
+# Gövdesi ince bir resim şeridi olan sayfa (kısa CB kararı: başlık ve imza yazı, 3 satırlık karar resim, sayfanın %3'ü).
+# Ölçüm 2026-12-24: arşivde 1.000 karakterden az yazılı ve geniş resimli 1.850 sayfanın hepsinde resim belgenin gövdesiydi.
+SERIT_EN, SERIT_BOY = 0.45, 0.012  # sayfanın enine ve boyuna oranla en az
+SERIT_YAZI_ESIGI = 1000
+# Uzun yazılı sayfanın arasındaki resim (şekil, formül, taranmış parça). Bayrak ve logo (%18 en) bundan küçüktür.
+SEKIL_EN, SEKIL_BOY = 0.2, 0.02
+ZEMIN_YAZISI = 30  # üstünde bu kadar harf olan resim zemindir (filigran, yazı katmanlı tarama), ayrıca gösterilmez
 GORUNTU_DPI = 150  # panelde gösterilen sayfa/tablo görüntüsü
 TABLO_BOS_ORANI = 0.5
 TABLO_ARAMA_EN_FAZLA_CIZGI = 3000
@@ -73,6 +80,31 @@ class PdfOkuma:
 def _resim_orani(sayfa) -> float:
     alan = (sayfa.width * sayfa.height) or 1
     return min(1.0, sum(max(0, (r["x1"] - r["x0"]) * (r["bottom"] - r["top"])) for r in sayfa.images) / alan)
+
+
+def buyuk_resimler(sayfa, en: float, boy: float) -> list[tuple[float, float, float, float]]:
+    """Sayfadaki en az bu oranda (en, boy) yer kaplayan resimlerin kutuları, sayfa sınırına kırpılmış, yukarıdan aşağı."""
+    sx0, stop, sx1, sbottom = sayfa.bbox
+    kutular = set()
+    for r in sayfa.images:
+        x0, top, x1, bottom = max(sx0, r["x0"]), max(stop, r["top"]), min(sx1, r["x1"]), min(sbottom, r["bottom"])
+        if x1 - x0 >= en * sayfa.width and bottom - top >= boy * sayfa.height:
+            kutular.add((x0, top, x1, bottom))
+    return sorted(kutular, key=lambda k: (k[1], k[0]))
+
+
+def _sekiller(sayfa) -> list[tuple[float, float, float, float]]:
+    """Yazılı sayfada ayrıca gösterilecek resimler. Üstünde yazı olan resim zemindir, alınmaz."""
+    def zemin(k) -> bool:
+        return sum(1 for c in sayfa.chars if k[0] <= (c["x0"] + c["x1"]) / 2 <= k[2]
+                   and k[1] <= (c["top"] + c["bottom"]) / 2 <= k[3]) >= ZEMIN_YAZISI
+    return [k for k in buyuk_resimler(sayfa, SEKIL_EN, SEKIL_BOY) if not zemin(k)]
+
+
+def eksik_resim_var_mi(sayfa) -> bool:
+    """Yazı katmanıyla okunan sayfada gövdenin bir parçası resim mi (eski okumaların onarımı, resim_onarimi)."""
+    return bool(_sekiller(sayfa)) or (len(sayfa.extract_text() or "") < SERIT_YAZI_ESIGI
+                                      and bool(buyuk_resimler(sayfa, SERIT_EN, SERIT_BOY)))
 
 
 # Yazı katmanı neden kullanılamaz (None ise iyidir).
@@ -443,6 +475,7 @@ class _Okunus:
     bilgi: dict[int, dict] = field(default_factory=dict)
     arama: dict[int, str] = field(default_factory=dict)
     kusurlar: list[str] = field(default_factory=list)
+    ocr_acik: bool | None = None  # None: Tesseract varsa
     duzen: dict[int, dict] = field(default_factory=dict)  # OCR sayfasında satırların yeri (ocr.satir_duzeni)
 
     def goruntu_yolu(self, i: int, ek: str = "") -> str:
@@ -471,7 +504,7 @@ def pdf_oku(pdf_yolu: Path, kok: Path, goruntu_klasoru: str, onbellek_yolu: Path
     """`kok` arşiv klasörü; sayfa ve tablo görüntüleri kok/goruntu_klasoru altına yazılır, yolları ona göre döner.
     `ocr_acik` verilmezse Tesseract varsa OCR yapılır. `en_fazla_ocr` verilirse sadece ilk o kadar taranmış sayfa
     OCR'lanır (günlük tarama; arşivde sınır yok), kalanlar "okunamadı" olur ve metne not düşülür."""
-    o = _Okunus(pdf_yolu, kok, goruntu_klasoru)
+    o = _Okunus(pdf_yolu, kok, goruntu_klasoru, ocr_acik=ocr_acik)
     ocr_gereken: list[tuple[int, str]] = []
     with pdfplumber.open(str(pdf_yolu)) as pdf:
         sayfa_sayisi = len(pdf.pages)
@@ -505,7 +538,10 @@ def _yazi_katmanini_oku(o: _Okunus, sayfa, i: int) -> str | None:
     bilgi = o.bilgi[i]
     try:
         yazi = md.temizle(sayfa.extract_text() or "")
-        if sorun := yazi_sorunu(yazi, _resim_orani(sayfa)):
+        sorun = yazi_sorunu(yazi, _resim_orani(sayfa))
+        if sorun is None and len(yazi) < SERIT_YAZI_ESIGI and buyuk_resimler(sayfa, SERIT_EN, SERIT_BOY):
+            sorun = "yazının bir kısmı resim"
+        if sorun:
             bilgi["uyari"].append(sorun)
             return yazi
         metin, gorunum = _yazili_sayfa(sayfa, i, o)
@@ -558,6 +594,49 @@ def _tablo_ekle(sayfa, tablo, i: int, n: int, o: _Okunus, metin: list[str], goru
     bilgi["tablo_goruntu"] += 1
 
 
+def _sekil_ekle(sayfa, kutu, i: int, n: int, o: _Okunus, metin: list[str], gorunum: list[str]) -> None:
+    """Yazının arasındaki resim: görünümde sayfadan kesilmiş görüntü, içinde okunan yazı varsa metinde."""
+    yol = o.goruntu_yolu(i, f"-sekil{n + 1}")
+    hedef = o.kok / yol
+    if not hedef.exists():
+        hedef.parent.mkdir(parents=True, exist_ok=True)
+        sayfa.crop(kutu).to_image(resolution=GORUNTU_DPI).save(str(hedef))
+    gorunum.append(_goruntu_html(yol, f"s. {i + 1} görsel {n + 1}"))
+    o.bilgi[i]["sekil"] = n + 1
+    if o.ocr_acik is False:
+        return
+    yazi, durum = resim_oku(hedef)
+    if durum == "metin":
+        metin.append(yazi)
+        gorunum.append('<details class="ocr-metni"><summary>OCR ile okunan yazı</summary>'
+                       + html_okuma.duz_metinden_gorunum(yazi) + "</details>")
+
+
+def _sekilli_sayfa(sayfa, i: int, o: _Okunus, tablolar: list, sekiller: list, metin: list[str], gorunum: list[str],
+                   yazi_ekle) -> None:
+    """Yazı, tablolar ve resimler sayfadaki sırasıyla. Resmin yanındaki yazı kaybolmaz: yazı resmin üst kenarında
+    bölünür, resmin hizasındaki satırlar resimden sonra gelir."""
+    def serit(ust: float, alt: float) -> str:
+        # Harf, orta noktasının düştüğü şeride girer (kesim çizgisindeki satır iki kez yazılmasın).
+        return sayfa.filter(lambda n: n["object_type"] != "char" or ust <= (n["top"] + n["bottom"]) / 2 < alt
+                            ).extract_text() or ""
+
+    ust, tablo_no, sekil_no = sayfa.bbox[1], 0, 0
+    parcalar = [(t.bbox[1], 0, t) for t in tablolar] + [(k[1], 1, k) for k in sekiller]
+    for top, sekil_mi, parca in sorted(parcalar, key=lambda x: x[:2]):
+        if top > ust:
+            yazi_ekle(serit(ust, top))
+            ust = top
+        if sekil_mi:
+            _sekil_ekle(sayfa, parca, i, sekil_no, o, metin, gorunum)
+            sekil_no += 1
+        else:
+            _tablo_ekle(sayfa, parca, i, tablo_no, o, metin, gorunum)
+            tablo_no += 1
+            ust = max(ust, parca.bbox[3])
+    yazi_ekle(serit(ust, sayfa.bbox[3] + 1))
+
+
 def _yazili_sayfa(sayfa, i: int, o: _Okunus) -> tuple[list[str], list[str]]:
     """Yazı katmanı iyi olan sayfa. Tablo varsa tablonun üstü, tablo, altı sırasıyla."""
     metin, gorunum = [], []
@@ -568,6 +647,9 @@ def _yazili_sayfa(sayfa, i: int, o: _Okunus) -> tuple[list[str], list[str]]:
             gorunum.append(html_okuma.duz_metinden_gorunum(duz))
 
     tablolar = _tablolari_bul(sayfa, o.bilgi[i])
+    if sekiller := _sekiller(sayfa):
+        _sekilli_sayfa(sayfa, i, o, tablolar, sekiller, metin, gorunum, yazi_ekle)
+        return metin, gorunum
     if not tablolar:
         yazi_ekle(sayfa.extract_text() or "")
         return metin, gorunum

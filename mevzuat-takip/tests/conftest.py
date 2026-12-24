@@ -50,3 +50,15 @@ def wordpress_dns_yok(monkeypatch):
     from mevzuat.sources import wordpress
 
     monkeypatch.setattr(wordpress, "adres_cozulur", lambda host: True)
+
+
+@pytest.fixture(autouse=True)
+def gercek_surec_baslatma_yok(monkeypatch):
+    """Zamanlayıcı testte gerçek süreç açmaz (gerçek sitelere istek atıp çalışma klasöründe mevzuat.db açıyordu)."""
+    import types
+
+    from mevzuat import zamanlama
+
+    sahte = types.SimpleNamespace(pid=0, returncode=0, poll=lambda: 0, wait=lambda timeout=None: 0,
+                                  terminate=lambda: None, kill=lambda: None)
+    monkeypatch.setattr(zamanlama, "subprocess", types.SimpleNamespace(Popen=lambda *a, **k: sahte))

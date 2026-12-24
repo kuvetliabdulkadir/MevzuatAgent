@@ -577,6 +577,23 @@ def arsiv_filtre_komutu(args: argparse.Namespace) -> None:
     print("İlgili mevzuat sayıları:", sayac)
 
 
+# "arsiv-resim-onar" komutu, gövdesi resim olduğu halde okunmamış PDF'leri saklı kopyalarından yeniden okur.
+def arsiv_resim_onar_komutu(args: argparse.Namespace) -> None:
+    from mevzuat import resim_onarimi
+    from mevzuat.arsiv import arsiv_klasoru
+    from mevzuat.tanimlar import konulari_oku
+
+    engine = make_engine()
+    migrate(engine)
+    with Session(engine) as session:
+        sayac = resim_onarimi.onar(
+            session, konulari_oku(session), arsiv_klasoru(), en_fazla=args.en_fazla,
+            ilerle=lambda i, t, s: (i % 50 == 0 or i == t) and print(f"{i}/{t} {s}", flush=True))
+        print("Onarım bitti:", sayac)
+        if args.en_fazla is None:
+            print("Sonraki taramada yeniden okunacak günlük kayıt:", resim_onarimi.gunlukleri_yeniden_oku(session))
+
+
 # "filtre-olc" komutu, konu filtresinin test setiyle ölçümü (filtre_olcum.py).
 def filtre_olc_komutu(args: argparse.Namespace) -> None:
     from mevzuat import filtre_olcum
@@ -847,6 +864,9 @@ def main() -> None:
     afl.add_argument("--dizin-eksikse", action="store_true", help="Arama dizini eksikse önce onu da kurar")
     afl.add_argument("--gerekirse", action="store_true", help="Konular son hesaplamadan beri değişmediyse hiçbir şey yapmaz")
     afl.set_defaults(func=arsiv_filtre_komutu)
+    aro = alt.add_parser("arsiv-resim-onar", help="Gövdesi resim olan PDF'leri saklı kopyalarından yeniden oku")
+    aro.add_argument("--en-fazla", type=int, help="En fazla bu kadar belge onar (deneme)")
+    aro.set_defaults(func=arsiv_resim_onar_komutu)
     alt.add_parser("filtre-olc", help="Konu filtresini test setiyle ölçer (eski başlık filtresi ve yeni puan, eşik eşik)")         .set_defaults(func=filtre_olc_komutu)
     akt = alt.add_parser("arsiv-katla", help="Her mevzuatın son sürümü v1 olur, öncekiler silinir (teslim tabanı, karar 19)")
     akt.add_argument("--onay", action="store_true", help="Geri alınamaz; önce veritabanı yedeği alın")
