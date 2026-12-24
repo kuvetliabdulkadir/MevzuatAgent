@@ -5,7 +5,7 @@ import { AlertTriangle, Building2, CheckCircle, Plus, Send, UserCheck, Users, X,
 import { api } from '../api';
 import { Gonderim, Kalem, Kullanici, Mesaj, RaporDetayi, RaporGrubu } from '../types/api';
 import { dagitimPlani, epostaGecerliMi, grubunKalemleri } from '../dagitim';
-import { DurumRozeti, MesajKutusu } from '../bicim';
+import { AyricaListesi, DurumRozeti, MesajKutusu } from '../bicim';
 import { tarihSaat } from '../tarih';
 import { AyrintiliKarsilastirma, HtmlGorunum, MevzuatPenceresi } from '../pages/ArsivMevzuat';
 import { BelgeGorselleri } from './BelgeGorselleri';
@@ -423,6 +423,8 @@ const KalemKarti: React.FC<{
         )}
       </div>
     </label>
+
+    {k.ayrica && <AyricaListesi satirlar={k.ayrica} />}
 
     {/* Eşleşen konuların açıklaması, bu konu bizi neden ilgilendiriyor. */}
     {k.nedenler.length > 0 && (

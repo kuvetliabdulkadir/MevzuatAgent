@@ -45,6 +45,25 @@ export interface RaporOzeti {
   hata: string | null;
 }
 
+// Aynı düzenlemeyi sonradan yayımlayan başka kaynak.
+export interface AyricaSatiri {
+  baslik: string;
+  kaynakca: string;
+  url: string | null;
+}
+
+// Rapor kartında gösterilen kalem, tam ayrıntısı rapor penceresinde.
+export interface KartKalemi {
+  id: number;
+  baslik: string;
+  kaynakca: string;
+  haric: boolean;
+  ozet: string | null;
+  konular: string[];
+  nedenler: { konu: string; aciklama: string }[];
+  ayrica: AyricaSatiri[];
+}
+
 // Metni değişen mevzuatta tek bir madde farkı.
 export interface Degisiklik {
   bolum: string;
@@ -81,6 +100,7 @@ export interface Kalem {
   url: string | null; // belgenin resmî adresi
   nedenler: { konu: string; aciklama: string }[]; // eşleşen konuların açıklamaları
   haric: boolean;
+  ayrica?: AyricaSatiri[]; // aynı düzenlemeyi yayımlayan diğer kaynaklar
   gidecek: { ad: string; kisi: number }[];
   gorseller?: BelgeGorseli[]; // belgedeki tablolar ve taranmış tablo/görsel görüntüleri
   belge_var?: boolean; // PDF'in alındığı andaki kopyası saklı

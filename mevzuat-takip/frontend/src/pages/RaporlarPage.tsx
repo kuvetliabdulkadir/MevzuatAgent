@@ -1,8 +1,9 @@
 // "Onay Kuyruğu" sayfası, onay bekleyen raporlar ve son kararlar listesi.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Eye, Filter, AlertTriangle } from 'lucide-react';
-import { Kullanici, RaporOzeti } from '../types/api';
-import { DurumRozeti } from '../bicim';
+import { api } from '../api';
+import { KartKalemi, Kullanici, RaporOzeti } from '../types/api';
+import { AyricaListesi, DurumRozeti, MesajKutusu } from '../bicim';
 import { tarihSaat } from '../tarih';
 
 // Bu sayfaya App'ten verilen bilgiler.
@@ -15,10 +16,52 @@ interface RaporlarPageProps {
 
 type Filtre = 'bekleyen' | 'gecmis';
 
+// Kartta açık gösterilen kalem sayısı, kalanı düğmeyle açılır.
+const KARTTA_KALEM = 5;
+
+// Karttaki kalemler: başlık, kaynak, neden önemli ve kısa özet. Tam metin rapor penceresinde.
+const KartKalemleri: React.FC<{ kalemler: KartKalemi[] }> = ({ kalemler }) => {
+  const [hepsi, setHepsi] = useState(false);
+  const gorunen = hepsi ? kalemler : kalemler.slice(0, KARTTA_KALEM);
+  return (
+    <div className="divide-y divide-paper-200 border-t border-paper-200">
+      {gorunen.map((k) => (
+        <div key={k.id} className="py-3 space-y-1 text-xs [overflow-wrap:anywhere]">
+          <p className={`text-sm font-semibold ${k.haric ? 'text-stone-400 line-through' : 'text-stone-900'}`}>{k.baslik}</p>
+          <p className="text-stone-500">{k.kaynakca}{k.haric && ' · dağıtımdan çıkarıldı'}</p>
+          {k.ozet && <p className="text-stone-800"><strong>Özet:</strong> {k.ozet}</p>}
+          {k.nedenler.length > 0
+            ? k.nedenler.map((n) => (
+              <p key={n.konu} className="text-stone-700 line-clamp-3"><strong className="text-gold-dark">{n.konu}:</strong> {n.aciklama}</p>
+            ))
+            : k.konular.length > 0 && <p className="text-stone-700"><strong className="text-gold-dark">Konu:</strong> {k.konular.join(', ')}</p>}
+          <AyricaListesi satirlar={k.ayrica} />
+        </div>
+      ))}
+      {kalemler.length > KARTTA_KALEM && (
+        <button type="button" onClick={() => setHepsi((h) => !h)} className="pt-2 text-xs font-semibold text-petrol hover:underline cursor-pointer">
+          {hepsi ? 'Daha az göster' : `${kalemler.length - KARTTA_KALEM} kalem daha göster`}
+        </button>
+      )}
+    </div>
+  );
+};
+
 export const RaporlarPage: React.FC<RaporlarPageProps> = ({ kullanici, bekleyenler, gecmis, onSec }) => {
   // Hangi sekme seçili (bekleyenler / geçmiş) ve gösterilecek liste.
   const [filtre, setFiltre] = useState<Filtre>('bekleyen');
   const liste = filtre === 'bekleyen' ? bekleyenler : gecmis;
+  // Seçili sekmedeki raporların kalemleri (rapor no → kalemler). Liste yenilenince yeniden çekilir.
+  const [kalemler, setKalemler] = useState<Record<string, KartKalemi[]>>({});
+  const [hata, setHata] = useState('');
+  useEffect(() => {
+    if (liste.length === 0) return;
+    let gecerli = true; // sekme değişince geç gelen cevap yok sayılır
+    api.get<Record<string, KartKalemi[]>>(`/raporlar/kalemler?gecmis=${filtre === 'gecmis'}`)
+      .then((v) => { if (gecerli) { setKalemler((o) => ({ ...o, ...v })); setHata(''); } })
+      .catch((e) => { if (gecerli) setHata(`Kalem özetleri yüklenemedi: ${e.message}`); });
+    return () => { gecerli = false; };
+  }, [liste, filtre]);
 
   // Sekme düğmesi üreten küçük yardımcı.
   const sekme = (id: Filtre, etiket: string) => (
@@ -48,6 +91,8 @@ export const RaporlarPage: React.FC<RaporlarPageProps> = ({ kullanici, bekleyenl
           {sekme('gecmis', `Son Kararlar (${gecmis.length})`)}
         </div>
       </div>
+
+      {hata && <MesajKutusu tur="hata">{hata}</MesajKutusu>}
 
       <div className="space-y-4">
         {/* Liste boşsa bilgi kutusu, doluysa her rapor için bir kart. */}
@@ -85,6 +130,8 @@ export const RaporlarPage: React.FC<RaporlarPageProps> = ({ kullanici, bekleyenl
                     <span>{r.hata}</span>
                   </div>
                 )}
+
+                {kalemler[r.id]?.length > 0 && <KartKalemleri kalemler={kalemler[r.id]} />}
 
                 {/* Alt kısım, tarihler ve İncele düğmesi. */}
                 <div className="pt-3 border-t border-paper-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">

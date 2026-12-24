@@ -30,7 +30,7 @@ GIZLI = {
     ("POST", "/panel/api/giris/mfa-kurulum"), ("POST", "/panel/api/giris/kod"), ("POST", "/panel/api/cikis"), ("POST", "/panel/api/parolam"),
     ("POST", "/panel/api/parola-linki/kontrol"), ("POST", "/panel/api/parola-linki/kullan"),
     ("GET", "/panel/api/api-anahtarlari"), ("POST", "/panel/api/api-anahtarlari"), ("POST", "/panel/api/api-anahtarlari/{anahtar_id}/iptal"),
-    ("GET", "/panel/api/raporlar"), ("GET", "/panel/api/raporlar/{rapor_id}"),
+    ("GET", "/panel/api/raporlar"), ("GET", "/panel/api/raporlar/kalemler"), ("GET", "/panel/api/raporlar/{rapor_id}"),
     # Konu ve kaynak listeleri /api/konular ve /api/kaynaklar'dan okunur.
     ("GET", "/panel/api/kaynaklar"), ("GET", "/panel/api/konular"),
 }
@@ -139,6 +139,9 @@ BELGE: dict[tuple[str, str], tuple[str, str, str, dict]] = {
     # --- raporlar
     ("GET", "/panel/api/raporlar"): ("Rapor listesi", "Onay bekleyenler (`bekleyenler`) ve son 50 karar verilmiş rapor (`gecmis`).",
                                HERKES, H401),
+    ("GET", "/panel/api/raporlar/kalemler"): (
+        "Rapor kartlarının kalemleri", "Listedeki raporların kalemleri, rapor numarasına göre: başlık, kaynak, neden önemli ve "
+        "kısa özet. `gecmis=true` karar verilmiş son 50 raporu verir.", HERKES, H401),
     ("GET", "/panel/api/raporlar/{rapor_id}"): ("Rapor detayı", "Raporun kalemleri (özet, yürürlük, eşleşen konular, metin, resmî link), "
                                           "aktif alıcı grupları ve onaydan sonra dağıtım mailleri (`gonderimler`).",
                                           HERKES, {**H401, **H404}),

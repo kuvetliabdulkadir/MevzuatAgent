@@ -197,6 +197,8 @@ class Kayit(Base):
     rapor_id: Mapped[int | None] = mapped_column(ForeignKey("raporlar.id"))  # None, henüz raporlanmadı
     # Sorumlu onay sırasında bu kalemi dağıtımdan çıkardı (rapora bağlı kalır, gönderilmez).
     haric: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Aynı düzenlemeyi başka kaynaktan daha önce getiren kayıt (tekrar.py). Doluysa bu kayıt rapora girmez.
+    tekrar_id: Mapped[int | None] = mapped_column(ForeignKey("kayitlar.id"), index=True)
     # Sadece "güncel metni değişti" kayıtlarında (surum.py), [{bolum, tur, eski, yeni}, …]
     degisiklikler: Mapped[list | None] = mapped_column(JSON)
 

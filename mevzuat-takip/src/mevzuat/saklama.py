@@ -51,6 +51,9 @@ def eskileri_sil(session: Session, gun: int, simdi: datetime | None = None) -> S
         kalemler = select(Kayit.id).where(Kayit.rapor_id.in_(idler))
         session.execute(delete(KayitOkumasi).where(KayitOkumasi.kayit_id.in_(kalemler))
                         .execution_options(synchronize_session=False))
+        # Silinen kalemi tekrar eden kayıtların bağlantısı kalkar, kendileri ilgisiz olarak kalır.
+        session.execute(update(Kayit).where(Kayit.tekrar_id.in_(kalemler)).values(tekrar_id=None)
+                        .execution_options(synchronize_session=False))
         sonuc.kayit = session.execute(delete(Kayit).where(Kayit.rapor_id.in_(idler))).rowcount
         sonuc.rapor = session.execute(delete(Rapor).where(Rapor.id.in_(idler))).rowcount
 

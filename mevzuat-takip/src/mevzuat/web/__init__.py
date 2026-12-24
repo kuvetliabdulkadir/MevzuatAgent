@@ -60,6 +60,7 @@ from mevzuat import (
 )
 from mevzuat import panel_ayarlari
 from mevzuat import rapor as rapor_modulu
+from mevzuat import tekrar
 from mevzuat.db import (
     AliciGrubu, ApiAnahtari, Denetim, KaynakTanimi, KonuTanimi, Kullanici, MenuOgesi, ParolaLinki, Rapor,
 )
@@ -673,6 +674,15 @@ def uygulama_olustur(
             return {"bekleyenler": [_rapor_ozeti(r) for r in rapor_modulu.onay_bekleyenler(db)],
                     "gecmis": [_rapor_ozeti(r) for r in gecmis]}
 
+    # Rapor kartlarında gösterilen kalemler: başlık, kaynak, neden önemli, kısa özet. Ayrıntı /raporlar/{id}'de.
+    @api.get("/raporlar/kalemler")
+    def rapor_kart_kalemleri(request: Request, gecmis: bool = False):
+        with Oturum() as db:
+            giris_gerekli(request, db)
+            raporlar = (list(db.scalars(select(Rapor).where(Rapor.durum != "ONAY_BEKLIYOR").order_by(Rapor.id.desc()).limit(50)))
+                        if gecmis else rapor_modulu.onay_bekleyenler(db))
+            return rapor_modulu.kart_kalemleri(db, [r.id for r in raporlar])
+
     # Tek bir raporun ayrıntısını verir, kalemler, kime gideceği ve gönderim durumu.
     @api.get("/raporlar/{rapor_id}")
     def rapor_detay(request: Request, rapor_id: int):
@@ -686,6 +696,7 @@ def uygulama_olustur(
             kalemler = [rapor_modulu._kalem(i, k, db) for i, k in enumerate(kayitlar, start=1)]
             no = {k.kayit.id: k.no for k in kalemler}
             aciklamalar = rapor_modulu.konu_aciklamalari(db)
+            ayrica = tekrar.ayrica(db, list(no))
             # Onay öncesi, her kalem şu anki gruplara göre kime gidecek. Onaydan sonra, dondurulmuş gönderimler.
             gruplar = alicilar.aktif_gruplar(db)
             karar_veren = db.get(Kullanici, rapor.karar_veren_id) if rapor.karar_veren_id else None
@@ -716,6 +727,8 @@ def uygulama_olustur(
                     # Başlıkta kelimesi yakalanan konuların açıklamaları, bu konu bizi neden ilgilendiriyor.
                     "nedenler": [{"konu": ad, "aciklama": a}
                                  for ad, a in rapor_modulu.neden_onemli(k.kayit, aciklamalar)],
+                    # Aynı düzenlemeyi sonradan yayımlayan diğer kaynaklar (rapora ayrı kalem olarak girmez).
+                    "ayrica": [rapor_modulu.ayrica_satiri(a) for a in ayrica.get(k.kayit.id, [])],
                     "gidecek": [{"ad": g.ad, "kisi": len(g.adresler)}
                                 for g in gruplar if alicilar.grubun_kalemleri(g, [k.kayit])],
                 } for k in kalemler],

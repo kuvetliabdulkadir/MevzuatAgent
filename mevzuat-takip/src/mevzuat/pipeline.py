@@ -14,7 +14,6 @@ Kayıtlar kaynak ve dis_id ile tekil olduğu için aynı şeyi iki kez işlemek 
 # Her kaynağı tarar, yeni kayıtları veritabanına yazar, başlığa göre filtreler ve ilgililerin metnini indirir.
 
 import logging
-import re
 import time
 from datetime import date, datetime, timedelta
 
@@ -22,7 +21,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mevzuat import arama, kayit_okuma, ocr, puan, surum
+from mevzuat import arama, kayit_okuma, ocr, puan, surum, tekrar
 from mevzuat.db import Calisma, KaynakDurumu, Kayit
 from mevzuat.filtre import TUM_DUYURULAR, Konu, eslesmeler, is_kollari, tr_kucuk
 from mevzuat.sources.base import Kaynak, KayitTaslagi
@@ -69,6 +68,8 @@ def calistir(
         adimlar.append((surum.KAYNAK_ADI, lambda: surum.takip_et(session, client, izlenenler, konular, calisma, bugun, simdi)))
     # En son adım, ilgili kayıtların içeriğini indir.
     adimlar.append(("icerik", lambda: _icerik_cek(session, client, {k.ad: k for k in kaynaklar}, konular)))
+    # İçerikler okunduktan sonra, başka kaynağın zaten getirdiği aynı değişiklikler rapordan çıkarılır.
+    adimlar.append(("tekrar", lambda: {"tekrar": tekrar.isaretle(session)}))
 
     # Bir kaynağın hatası diğerlerini durdurmaz.
     for ad, adim in adimlar:
@@ -166,8 +167,8 @@ def _ekle(session: Session, kaynak: Kaynak, t: KayitTaslagi, konular: list[Konu]
     # Başlığın hangi konulara uyduğunu bul.
     eslesen = baslik_eslesmeleri(kaynak, t.baslik, konular)
     # Başka bir kaynağın zaten yakaladığı belge ikinci kez rapora girmez, kayıt ilgisiz olarak tutulur, içeriği indirilmez.
-    tekrar = _baska_kaynakta_var(session, kaynak.ad, t)
-    if tekrar:
+    asil = _baska_kaynakta_var(session, kaynak.ad, t, bool(eslesen))
+    if asil is not None:
         eslesen = {}
     # Yeni kaydı oluştur ve ekle.
     session.add(
@@ -187,7 +188,8 @@ def _ekle(session: Session, kaynak: Kaynak, t: KayitTaslagi, konular: list[Konu]
             eslesmeler=eslesen,
             is_kollari=is_kollari(eslesen, konular),
             # Her yeni kaydın içeriği indirilir, tekrar olanınki indirilmez.
-            icerik_durumu="GEREKSIZ" if tekrar else "BEKLIYOR",
+            icerik_durumu="GEREKSIZ" if asil is not None else "BEKLIYOR",
+            tekrar_id=asil.id if asil is not None else None,
             ilk_gorulme=datetime.now(),
             calisma_id=calisma.id,
         )
@@ -197,34 +199,30 @@ def _ekle(session: Session, kaynak: Kaynak, t: KayitTaslagi, konular: list[Konu]
     return True
 
 
-# Başlığı karşılaştırmak için sadece harf ve rakamları bırakır, küçük harfe çevirir. Numara etiketleri ("Tebliğ No:",
-# "Sıra No:", "Sayı:") ve duyuru kuyruğu ("Resmî Gazete'de yayımlandı") atılır, numaranın kendisi kalır.
-_NO_ETIKETI = re.compile(r"\b(?:tebliğ|sıra|seri|karar)?\s*(?:no|sayı|sayısı|numarası)\s*[:.]", re.IGNORECASE)
-_DUYURU_KUYRUGU = re.compile(r"\s*(?:(?:resmi|resmî) gazete[’'`]?de\s*)?yayımlan(?:dı|mıştır)\W*$")
 TEKRAR_GUN = 3
-TEKRAR_EN_KISA = 20  # bundan kısa sade başlık ("Duyuru") karşılaştırılmaz
-
-
-def _sade_baslik(baslik: str) -> str:
-    kucuk = _DUYURU_KUYRUGU.sub("", tr_kucuk(baslik).strip())
-    return re.sub(r"[^0-9a-zçğıöşü]", "", _NO_ETIKETI.sub(" ", kucuk))
 
 
 # Aynı belge ±3 gün içinde başka bir kaynaktan gelmiş mi (mevzuat.gov.tr Resmî Gazete'deki belgeyi birkaç gün sonra
-# ekliyor, GİB "… Resmî Gazete'de yayımlandı" duyurusu yapıyor). Kaynaktan bağımsız, sadece başlık ve tarih.
-def _baska_kaynakta_var(session: Session, kaynak_adi: str, t: KayitTaslagi) -> bool:
-    aranan = _sade_baslik(t.baslik)
-    if len(aranan) < TEKRAR_EN_KISA or t.yayin_tarihi is None:
-        return False
-    sorgu = select(Kayit.baslik).where(
+# ekliyor, GİB "… Resmî Gazete'de yayımlandı" duyurusu yapıyor). Sadece başlık ve tarih, içeriği indirmeden karar verilir.
+# Başlığı farklı yazılan tekrarlar içerik okunduktan sonra bulunur (tekrar.isaretle).
+def _baska_kaynakta_var(session: Session, kaynak_adi: str, t: KayitTaslagi, ilgili: bool = False) -> Kayit | None:
+    if t.yayin_tarihi is None:
+        return None
+    sorgu = select(Kayit).where(
         Kayit.kaynak != kaynak_adi,
-        Kayit.yayin_tarihi.between(t.yayin_tarihi - timedelta(days=TEKRAR_GUN), t.yayin_tarihi + timedelta(days=TEKRAR_GUN)))
-    for b in session.scalars(sorgu):
-        sade = _sade_baslik(b)
-        # Başlıklar bazen sonda farklılaşıyor (karar sayısı yazımı gibi), ikisi de uzunsa ilk 80 harf yeterli.
-        if sade == aranan or (min(len(sade), len(aranan)) >= 80 and sade[:80] == aranan[:80]):
-            return True
-    return False
+        Kayit.yayin_tarihi.between(t.yayin_tarihi - timedelta(days=TEKRAR_GUN), t.yayin_tarihi + timedelta(days=TEKRAR_GUN))
+    ).order_by(Kayit.ilgili.desc(), Kayit.sayi.is_(None), Kayit.id)
+    for k in session.scalars(sorgu):
+        if not tekrar.ayni_baslik(k.baslik, t.baslik):
+            continue
+        # Öteki kaynaktaki kayıt (şimdilik) ilgisizse bu kayıt gizlenmez, yoksa düzenleme rapora hiç girmez.
+        if ilgili and not k.ilgili:
+            return None
+        # Resmî Gazete kaydı, henüz raporlanmamış duyurunun tekrarı sayılmaz; asıl kayıt odur.
+        if t.sayi is not None and k.sayi is None and k.rapor_id is None:
+            return None
+        return k
+    return None
 
 
 # İçeriği henüz indirilmemiş kayıtların metnini indirir ve konuları içerikle puanlar (her çalışmada en fazla 100 tane).
@@ -318,7 +316,8 @@ def icerikle_eslesmeler(baslik: str, icerik: str, konular: list[Konu], onceki: d
 
 # İçerik gelince konuları puanlar, kaydın eşleşmelerini, ilgili alanını ve iş kollarını günceller.
 def icerikle_puanla(kayit: Kayit, konular: list[Konu], agirlik: dict[str, float] | None = None) -> None:
-    if not kayit.icerik:
+    # Tekrar olduğu anlaşılan kayıt yeniden okununca rapora geri dönmesin.
+    if not kayit.icerik or kayit.tekrar_id is not None:
         return
     # JSON sütunlarında yerinde değişiklik SQLAlchemy'ce fark edilmez, yeni nesne atanıyor.
     kayit.eslesmeler = icerikle_eslesmeler(kayit.baslik, kayit.icerik, konular, kayit.eslesmeler, agirlik)

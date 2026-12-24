@@ -8,7 +8,7 @@ from alembic import command
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from mevzuat import pipeline
+from mevzuat import pipeline, tekrar
 from mevzuat.db import Calisma, Kayit, alembic_config, init_db, migrate
 from mevzuat.filtre import konulari_yukle
 from mevzuat.kaynak_yonetimi import ayarlari_temizle
@@ -191,7 +191,7 @@ def test_baska_kaynaktaki_ayni_belge_tekrar_sayilir():
         assert ekle(mgov, "İTHALATTA HAKSIZ REKABETİN ÖNLENMESİNE İLİŞKİN TEBLİĞ (TEBLİĞ NO: 2026/32)", "m2", 3).ilgili
         assert not ekle(gib, "Vergi Usul Kanunu Genel Tebliği (Sıra No: 597) Resmi Gazete’de Yayımlandı", "g1", 2).ilgili
         assert ekle(gib, "Vergi Usul Kanunu Genel Tebliği (Sıra No: 597) Resmi Gazete’de Yayımlandı", "g2", 9).ilgili
-    assert pipeline._sade_baslik("Tebliğ (No: 2026/31)") == pipeline._sade_baslik("TEBLİĞ (TEBLİĞ NO: 2026/31)")
+    assert tekrar.sade_baslik("Tebliğ (No: 2026/31)") == tekrar.sade_baslik("TEBLİĞ (TEBLİĞ NO: 2026/31)")
 
 
 def test_migration_kurulu_sisteme_kaynagi_ekler(tmp_path):

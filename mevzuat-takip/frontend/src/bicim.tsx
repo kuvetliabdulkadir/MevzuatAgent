@@ -2,7 +2,7 @@
 import React from 'react';
 // lucide-react, hazır ikon kütüphanesi.
 import { CheckCircle2, Clock, Send, XCircle } from 'lucide-react';
-import { RaporDurumu, GonderimDurumu } from './types/api';
+import { AyricaSatiri, RaporDurumu, GonderimDurumu } from './types/api';
 
 // Her durum için rozetin yazısı, renkleri (Tailwind sınıfları) ve ikonu.
 const ROZETLER: Record<RaporDurumu | GonderimDurumu, { etiket: string; sinif: string; ikon: React.ElementType }> = {
@@ -37,4 +37,16 @@ export const MesajKutusu: React.FC<{ tur: 'basari' | 'hata'; children: React.Rea
   >
     {children}
   </div>
+);
+
+// "Ayrıca" satırları: aynı düzenlemeyi yayımlayan diğer kaynaklar, rapora ayrı kalem olarak girmez.
+export const AyricaListesi: React.FC<{ satirlar: AyricaSatiri[] }> = ({ satirlar }) => (
+  <>
+    {satirlar.map((a, i) => (
+      <p key={i} className="text-xs text-stone-500 [overflow-wrap:anywhere]">
+        Aynı düzenleme burada da yayımlandı:{' '}
+        {a.url ? <a href={a.url} target="_blank" rel="noopener noreferrer" className="text-petrol hover:underline">{a.kaynakca}</a> : a.kaynakca}
+      </p>
+    ))}
+  </>
 );

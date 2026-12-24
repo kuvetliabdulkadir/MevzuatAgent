@@ -22,7 +22,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from mevzuat import alicilar, kayit_okuma, surum
+from mevzuat import alicilar, kayit_okuma, surum, tekrar
 from mevzuat.metin_duzen import OKUNAMAYAN, okunamayanlari_ayikla
 from mevzuat.db import Gonderim, Kayit, KonuTanimi, Rapor
 from mevzuat.filtre import TUM_DUYURULAR, tr_kucuk
@@ -722,6 +722,44 @@ def rapor_kayitlari(session: Session, rapor: Rapor) -> list[Kayit]:
             select(Kayit).where(Kayit.rapor_id == rapor.id).order_by(Kayit.yayin_tarihi, Kayit.kaynak, Kayit.id)
         )
     )
+
+
+# Kart özetleri kaydın metninden hesaplanır (pahalı), metin değişmedikçe aynıdır. Anahtar, kayıt no ve metnin özeti.
+_KART_OZETI: dict[int, tuple[int, str | None]] = {}
+KART_OZETI_UZUNLUGU = 400
+
+
+def ayrica_satiri(k: Kayit) -> dict:
+    return {"baslik": k.baslik, "kaynakca": kisa_kaynakca(k),
+            "url": k.url if k.url.startswith(("https://", "http://")) else None}
+
+
+def _kart_ozeti(k: Kayit) -> str | None:
+    iz = hash((k.icerik, k.icerik_durumu, len(k.degisiklikler or [])))
+    if (onceki := _KART_OZETI.get(k.id)) and onceki[0] == iz:
+        return onceki[1]
+    kalem = _kalem(1, k)
+    ozet = kalem.degisiklik_ozeti or kalem.ozet or next(iter(kalem.one_cikanlar), None)
+    if ozet and len(ozet) > KART_OZETI_UZUNLUGU:
+        ozet = ozet[:KART_OZETI_UZUNLUGU].rsplit(" ", 1)[0] + "…"
+    _KART_OZETI[k.id] = (iz, ozet)
+    return ozet
+
+
+def kart_kalemleri(session: Session, rapor_idler: list[int]) -> dict[int, list[dict]]:
+    """Rapor listesindeki kartların kalemleri: rapor no → [başlık, kaynak, neden önemli, kısa özet]."""
+    sonuc: dict[int, list[dict]] = {i: [] for i in rapor_idler}
+    kayitlar = list(session.scalars(select(Kayit).where(Kayit.rapor_id.in_(rapor_idler))
+                                    .order_by(Kayit.yayin_tarihi, Kayit.kaynak, Kayit.id)))
+    aciklamalar = konu_aciklamalari(session)
+    ayrica = tekrar.ayrica(session, [k.id for k in kayitlar])
+    for k in kayitlar:
+        sonuc[k.rapor_id].append({
+            "id": k.id, "baslik": k.baslik, "kaynakca": kisa_kaynakca(k), "haric": k.haric, "ozet": _kart_ozeti(k),
+            "konular": list(k.eslesmeler or {}),
+            "nedenler": [{"konu": ad, "aciklama": a} for ad, a in neden_onemli(k, aciklamalar)],
+            "ayrica": [ayrica_satiri(a) for a in ayrica.get(k.id, [])]})
+    return sonuc
 
 
 # Onay mailindeki "Onay paneline git" linki, panel adresinin sonuna rapor numarası eklenerek kurulur.
