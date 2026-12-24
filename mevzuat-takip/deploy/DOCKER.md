@@ -158,7 +158,7 @@ Tek container komutlarıyla (compose'suz) aynı şeyler: `docker ps` · `docker 
 - **`config/` birim olarak bağlı (salt okunur):** ayar değişikliği için imaj derlemek gerekmez; container ayarı değiştiremez.
 - **Zamanlayıcı ayrı container ve günlük işi ayrı süreçte başlatıyor:** tarama çökse de zamanlayıcı ayakta kalır. Kaçan çalışma için ayrı telafi gerekmez: tarama checkpoint'ten devam eder.
 - **`restart: unless-stopped`:** sunucu yeniden başlarsa container'lar kendiliğinden kalkar.
-- **Chromium yok:** Playwright'lı kaynak tipi kullanılmıyor; gerekirse `Dockerfile`'daki nota göre eklenir (~400 MB).
+- **Chromium imajda (~400 MB):** duyuruları JavaScript ile yüklenen siteler onunla okunur; ayrıca kurulum gerekmez.
 - **Arayüz derlenmiş geliyor:** imajda Node.js yok (`frontend/dist` depoda).
 
 ## 6. Sorun giderme

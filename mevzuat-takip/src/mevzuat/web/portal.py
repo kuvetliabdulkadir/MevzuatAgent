@@ -199,6 +199,12 @@ class BulmaAdimi(BaseModel):
     not_: str = Field(alias="not", examples=["Sitenin duyuru akışı (RSS/Atom) bulundu."])
 
 
+class ListeAdayi(BaseModel):
+    tip: str = Field(examples=["html"])
+    ayarlar: dict
+    ornekler: list[Ornek]
+
+
 class KaynakBulma(BaseModel):
     bulundu: bool
     tip: str | None = Field(None, description="Bulunduysa kaynak eklerken gönderilecek tip", examples=["rss"])
@@ -209,6 +215,8 @@ class KaynakBulma(BaseModel):
     ornekler: list[Ornek] = Field(default_factory=list, description="Okunan ilk duyurular")
     icerik_ornegi: str | None = Field(None, description="Duyuru sayfasından okunan metnin başı")
     adimlar: list[BulmaAdimi] = Field(description="Denenen yollar ve sonuçları")
+    adaylar: list[ListeAdayi] = Field(default_factory=list, description="Bulunamadıysa sayfadaki bağlantı listeleri, "
+                                      "kullanıcı duyuru olanı seçer")
 
 
 class OnizlemeSatiri(BaseModel):

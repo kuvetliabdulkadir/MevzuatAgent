@@ -167,8 +167,8 @@ def _ekle(session: Session, kaynak: Kaynak, t: KayitTaslagi, konular: list[Konu]
     # Başlığın hangi konulara uyduğunu bul.
     eslesen = baslik_eslesmeleri(kaynak, t.baslik, konular)
     # Başka bir kaynağın zaten yakaladığı belge ikinci kez rapora girmez, kayıt ilgisiz olarak tutulur, içeriği indirilmez.
-    asil = _baska_kaynakta_var(session, kaynak.ad, t, bool(eslesen))
-    if asil is not None:
+    asil = None if t.eski else _baska_kaynakta_var(session, kaynak.ad, t, bool(eslesen))
+    if asil is not None or t.eski:
         eslesen = {}
     # Yeni kaydı oluştur ve ekle.
     session.add(
@@ -188,7 +188,7 @@ def _ekle(session: Session, kaynak: Kaynak, t: KayitTaslagi, konular: list[Konu]
             eslesmeler=eslesen,
             is_kollari=is_kollari(eslesen, konular),
             # Her yeni kaydın içeriği indirilir, tekrar olanınki indirilmez.
-            icerik_durumu="GEREKSIZ" if asil is not None else "BEKLIYOR",
+            icerik_durumu="GEREKSIZ" if asil is not None or t.eski else "BEKLIYOR",
             tekrar_id=asil.id if asil is not None else None,
             ilk_gorulme=datetime.now(),
             calisma_id=calisma.id,

@@ -47,6 +47,8 @@ class KayitTaslagi:
     sayi: int | None = None
     # Resmî Gazete mükerrer sayısıysa kaçıncı mükerrer olduğu. 0 normal sayı demek.
     mukerrer: int = 0
+    # Kaynak eklenmeden önce de sitede duran duyuru. Kaydı tutulur (bir daha yeni sanılmasın), rapora girmez.
+    eski: bool = False
 
 
 # Bunda frozen yok çünkü pipeline bu nesneyi oluşturduktan sonra içine bilgi ekleyebiliyor.

@@ -1,5 +1,6 @@
 """Adresten kaynak tipini ve ayarlarını bulma (kaynak_bulucu) ve RSS tipi. Siteler sahte (MockTransport)."""
 
+from contextlib import contextmanager
 from datetime import date, datetime
 
 import httpx
@@ -8,7 +9,7 @@ import pytest
 from mevzuat import kaynak_yonetimi as ky
 from mevzuat.http import make_client
 from mevzuat.kaynak_bulucu import bul, liste_bul
-from mevzuat.sources import kaynak_olustur
+from mevzuat.sources import kaynak_olustur, tarayici
 from mevzuat.sources.rss import parse_akis
 
 SITE = "https://www.ornek.gov.tr"
@@ -97,7 +98,7 @@ def test_duyurulari_pdf_olan_liste_bulunur():
     client, _ = _site({"/duyurular": _pdfli_liste(pdf), **{p: (200, "application/pdf", b"%PDF-1.7 x") for p in pdf.values()}})
     sonuc = bul(f"{SITE}/duyurular", client)
     assert sonuc["bulundu"] and sonuc["tip"] == "html", sonuc["adimlar"]
-    assert sonuc["ayarlar"]["icerik"] == "body" and "PDF" in sonuc["icerik_ornegi"]
+    assert "icerik" not in sonuc["ayarlar"] and "PDF" in sonuc["icerik_ornegi"]
     kaynak_olustur("deneme", "html", sonuc["ayarlar"], "Deneme")
 
 
@@ -140,7 +141,7 @@ def test_icerik_basligi_icermiyorsa_bulundu_denmez():
     client, _ = _site({"/duyurular": _sayfa(f"<ul>{liste}</ul>"), **alakasiz})
     sonuc = bul(f"{SITE}/duyurular", client)
     assert not sonuc["bulundu"]
-    assert "liste bulundu ama duyuru sayfalarında metin alanı bulunamadı" in sonuc["adimlar"][-1]["not"]
+    assert "liste bulundu ama duyuru sayfalarında metin alanı bulunamadı" in sonuc["adimlar"][-2]["not"]
 
 
 def test_liste_bul_fiksturdeki_elle_yazilan_ayari_bulur():
@@ -202,8 +203,8 @@ def test_sayfa_engelliyse_altindaki_akis_bulunur():
 
 def test_sayfa_engelli_ve_akis_yoksa_hata_kalir():
     client, _ = _site({"/": (403, "text/html", "Blocked")})
-    with pytest.raises(ValueError, match="403"):
-        bul(f"{SITE}/", client)
+    sonuc = bul(f"{SITE}/", client)
+    assert not sonuc["bulundu"] and "engelliyor" in sonuc["aciklama"] and "403" in sonuc["adimlar"][0]["not"]
 
 
 def test_bolum_altindaki_feed_bulunur():
@@ -238,7 +239,7 @@ def test_javascript_sitesi_acikca_soylenir():
     client, _ = _site({"/": sayfa})
     sonuc = bul(f"{SITE}/", client)
     assert not sonuc["bulundu"] and "JavaScript" in sonuc["aciklama"]
-    assert [a["yol"] for a in sonuc["adimlar"]] == ["WordPress API", "RSS/Atom akışı", "Düz HTML listesi"]
+    assert [a["yol"] for a in sonuc["adimlar"]] == ["WordPress API", "RSS/Atom akışı", "Düz HTML listesi", "Tarayıcıda açma"]
 
 
 def test_yonlendirme_takip_edilir_ic_aga_yonlendirme_engellenir():
@@ -265,3 +266,110 @@ def test_akista_dosyanin_ilerisindeki_doctype_de_reddedilir():
     dolgu = b'<?xml version="1.0"?><!--' + b"a" * 5000 + b"-->"
     with pytest.raises(ValueError, match="DOCTYPE"):
         parse_akis(dolgu + b'<!DOCTYPE r [<!ENTITY e "x">]><rss><channel></channel></rss>', SITE)
+
+
+# ---- tarayıcı, sitedeki duyuru sayfası, elle seçilen liste, engel ------------------------------------------------
+
+BOS = "<html><head><title>Örnek</title></head><body><div id='root'></div><script src='/a.js'></script></body></html>"
+
+
+def _liste_html(ek: str = "") -> str:
+    liste = "".join(f"<li><a href='{y}'>{b}</a> <span class='t'>{t}</span></li>" for y, b, t, _ in DUYURULAR)
+    return _sayfa(f"{ek}<ul class='liste'>{liste}</ul>")[2]
+
+
+class SahteSekme:
+    """tarayici.Sayfa yerine: adres → HTML, düğme yazısı → basınca oluşan HTML."""
+
+    def __init__(self, sayfalar, dugmeler=None):
+        self.sayfalar, self._dugmeler = sayfalar, dugmeler or {}
+        self.url, self.durum, self._html, self.basilan = "", 200, "", []
+
+    def ac(self, url):
+        self.url, self._html = url, self.sayfalar[url.removeprefix(SITE)]
+
+    def html(self):
+        return self._html
+
+    def bekle(self, ms):
+        pass
+
+    def dolmasini_bekle(self, secici):
+        pass
+
+    def dugmeler(self):
+        return list(self._dugmeler)
+
+    def tikla(self, yazi):
+        self.basilan.append(yazi)
+        self._html = self._dugmeler[yazi]
+
+
+def _tarayici(monkeypatch, sekme):
+    @contextmanager
+    def ac():
+        yield sekme
+    monkeypatch.setattr(tarayici, "ac", ac)
+    return sekme
+
+
+DETAYLAR = {y: _detay(b, m)[2] for y, b, _, m in DUYURULAR}
+
+
+def test_javascript_ile_dolan_sayfa_tarayicida_bulunur(monkeypatch):
+    client, _ = _site({"/duyurular": (200, "text/html", BOS)})
+    _tarayici(monkeypatch, SahteSekme({"/duyurular": _liste_html(), **DETAYLAR}))
+    sonuc = bul(f"{SITE}/duyurular", client)
+    assert sonuc["bulundu"] and sonuc["tip"] == "tarayici", sonuc["adimlar"]
+    assert "tikla" not in sonuc["ayarlar"] and len(sonuc["ornekler"]) >= 3
+    kaynak_olustur("deneme", "tarayici", ky.ayarlari_temizle("tarayici", sonuc["ayarlar"]), "Deneme")
+
+
+def test_dugmenin_arkasindaki_liste_bulunur(monkeypatch):
+    client, _ = _site({"/duyurular": (200, "text/html", BOS)})
+    sekme = _tarayici(monkeypatch, SahteSekme({"/duyurular": BOS, **DETAYLAR},
+                                              {"Giriş Yap": BOS, "Çerezleri Kabul Et": BOS, "Tüm Duyurular": _liste_html()}))
+    sonuc = bul(f"{SITE}/duyurular", client)
+    assert sonuc["bulundu"] and sonuc["ayarlar"]["tikla"] == "Tüm Duyurular", sonuc["adimlar"]
+    assert sonuc["ayarlar"]["liste_url"] == f"{SITE}/duyurular"
+    assert sekme.basilan == ["Tüm Duyurular"]
+
+
+def test_ana_sayfa_girilince_duyurular_sayfasi_bulunur():
+    detaylar = {y: _detay(b, m) for y, b, _, m in DUYURULAR}
+    ana = _sayfa("<a href='/tr/duyurular'>Tümünü Gör</a><p>Hoş geldiniz</p>")
+    client, _ = _site({"/": ana, "/tr/duyurular": (200, "text/html", _liste_html()), **detaylar})
+    for adres in ("www.ornek.gov.tr", "http://www.ornek.gov.tr/", f"{SITE}/boyle-sayfa-yok"):
+        sonuc = bul(adres, client)
+        assert sonuc["bulundu"] and sonuc["ayarlar"]["liste_url"] == f"{SITE}/tr/duyurular", (adres, sonuc["adimlar"])
+
+
+def test_robot_dogrulamasi_asilmaz_acikca_soylenir(monkeypatch):
+    client, _ = _site({"/duyurular": (200, "text/html", BOS)})
+    engel = "<html><body>Verify you are human<iframe src='https://challenges.cloudflare.com/x'></iframe></body></html>"
+    sekme = _tarayici(monkeypatch, SahteSekme({"/duyurular": engel}, {"Tüm Duyurular": _liste_html()}))
+    sonuc = bul(f"{SITE}/duyurular", client)
+    assert not sonuc["bulundu"] and "engelliyor" in sonuc["aciklama"] and sekme.basilan == []
+
+
+def test_tarihsiz_liste_kullaniciya_sectirilir():
+    liste = "".join(f"<li><a href='{y}'>{b}</a></li>" for y, b, _, _ in DUYURULAR)
+    client, _ = _site({"/duyurular": _sayfa(f"<ul class='liste'>{liste}</ul>")})
+    sonuc = bul(f"{SITE}/duyurular", client)
+    assert not sonuc["bulundu"] and "hangisi" in sonuc["aciklama"].lower()
+    aday = sonuc["adaylar"][0]
+    assert [o["baslik"] for o in aday["ornekler"]] == [b for _, b, _, _ in DUYURULAR][:4]
+    kaynak_olustur("deneme", aday["tip"], ky.ayarlari_temizle(aday["tip"], aday["ayarlar"]), "Deneme")
+
+
+def test_video_kutusu_duyuru_sanilmaz():
+    video = "".join(f"<div class='v'><a href='https://video.ornek.com/{i}'>Bakanın {i}. konuşma videosu yayında</a>"
+                    f"<i>0{i}.10.2026</i></div>" for i in range(1, 8))
+    ogeler = liste_bul(_liste_html(f"<section>{video}</section>"), f"{SITE}/duyurular")["ogeler"]
+    assert all(o.url.startswith(SITE) for o in ogeler)
+
+
+def test_tarihi_baglantinin_icinde_olan_liste():
+    liste = "".join(f"<a href='{y}'>{t} {b}</a>" for y, b, t, _ in DUYURULAR)
+    ogeler = liste_bul(_sayfa(f"<div class='kutu'>{liste}</div>")[2], f"{SITE}/duyurular")["ogeler"]
+    assert len(ogeler) == len(DUYURULAR) and ogeler[0].tarih == date(2026, 10, 2)

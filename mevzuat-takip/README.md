@@ -24,7 +24,7 @@ Zamanlayıcı (varsayılan 06:30 + 18:00 Türkiye saati, panelden değişir) ya 
    ▼
 Kaynaklar ── Resmî Gazete (günlük fihrist) · MASAK (WordPress API) · GİB (sitenin JSON API'si)
    │         · Mevzuat Bilgi Sistemi (yeni eklenen mevzuat)
-   │         panelden eklenenler (düz HTML / RSS, tip adresten otomatik bulunur)
+   │         panelden eklenenler (düz HTML / RSS / tarayıcı, tip adresten otomatik bulunur)
    │         + mevzuat.gov.tr "bugün güncellenenler" → ARŞİV (yeni sürüm, v1↔v2, v2↔v3 madde madde fark)
    ▼
 İçerik: HTML · PDF · taranmış PDF için OCR (Tesseract, Türkçe)
@@ -48,7 +48,7 @@ Sağlık kontrolü → sorun varsa yöneticiye UYARI, her pazartesi NABIZ maili
 - **İnsan onayı zorunlu:** sistem kendiliğinden kimseye rapor göndermez.
 - **Doğru kişiye doğru kalem:** her grup sadece kendi iş kollarının kalemlerini alır. Birden çok gruptaki kişi tek mail alır.
 - **Kod yazmadan genişletme:** kaynak, konu, anahtar kelime, iş kolu, alıcı grubu ve tarama saatleri panelden yönetilir.
-  Yeni kaynak eklerken sadece adres girilir, sistem tipi (WordPress / RSS / düz HTML) ve seçicileri kendisi bulur.
+  Yeni kaynak eklerken sadece adres girilir, sistem tipi (WordPress / RSS / düz HTML / JavaScript ile yüklenen sayfa) ve seçicileri kendisi bulur.
   Konu değiştirmeden önce son 90 günde neyin eklenip düşeceği gösterilir.
 - **Güncel metin takibi:** mevzuat.gov.tr'deki metin değişince eski/yeni farkı madde madde onaya gelir. Takipte olmayan
   mevzuatın değişikliği de, değişen maddeleri bir konuya uyuyorsa rapora girer. Sadece okuma iyileşmesi (okuma düzeltmesi),
@@ -119,7 +119,7 @@ yeniden başlatma gerekmez. Panelde girilen değer `.env`'in önüne geçer. Mai
 | Katman | Kullanılan |
 |---|---|
 | Dil, paket yönetimi | Python 3.12, uv |
-| Çekme, ayrıştırma | httpx, selectolax (Playwright sadece isteğe bağlı yedek tip) |
+| Çekme, ayrıştırma | httpx, selectolax ; JavaScript ile yüklenen siteler için Playwright ve Chromium |
 | PDF, OCR | pdfplumber, pypdfium2, Tesseract (Türkçe) |
 | Ekler | LibreOffice (doc/xls/ppt/rtf/odt), python-docx/openpyxl, 7-Zip / bsdtar (rar, 7z), zip |
 | Veritabanı | PostgreSQL 16 (sunucu, arama için GIN tam metin dizini), SQLite (geliştirme), SQLAlchemy 2, Alembic (25 migration) |

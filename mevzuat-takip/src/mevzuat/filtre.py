@@ -137,6 +137,8 @@ def hazirla(metin: str, konu: Konu | None = None) -> str:
 # siteye özel değil. Kanunlar (üniversite kuruluş kanunlarındaki vergi istisnaları) ve CB kararları kuralın dışında.
 _UNIVERSITE = re.compile(r"\büniversitesi\w*")
 _YONETMELIK = re.compile(r"\byönetmeli\w*")
+# "Atama Kararı", "Atamalar Hakkında Karar". Atama yönetmelikleri kapsam dışı.
+_ATAMA_KARARI = re.compile(r"\batama\w*\s+(?:hakkında\s+)?karar|\batama karar")
 
 
 def genel_dislama(baslik: str) -> str | None:
@@ -144,6 +146,8 @@ def genel_dislama(baslik: str) -> str | None:
     b = tr_kucuk(baslik or "")
     if _UNIVERSITE.search(b) and _YONETMELIK.search(b):
         return "üniversitenin iç yönetmeliği"
+    if _ATAMA_KARARI.search(b):
+        return "atama kararı"
     return None
 
 

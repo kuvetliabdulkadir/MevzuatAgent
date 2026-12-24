@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Edit2, Globe, Play, Plus, RotateCcw, Search, Shield, Star, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import { BulmaSonucu, DeneSonucu, Kaynak, KaynakAlani, KaynakIstegi, KaynakTipi, KaynakTipleri } from '../types/api';
+import { BulmaSonucu, DeneSonucu, Kaynak, KaynakAlani, KaynakIstegi, KaynakTipi, KaynakTipleri, ListeAdayi } from '../types/api';
 import { MesajKutusu } from '../bicim';
 import { DegisiklikGecmisi } from '../components/DegisiklikGecmisi';
 import { basaKaydir } from '../kaydir';
@@ -293,6 +293,29 @@ const KaynakFormu: React.FC<{
     setDeneme(null);
   };
 
+  // Bulunan tip ve ayarlarla formu doldurup forma geçer.
+  const formuDoldur = (yeniTip: string, ayarlar: Record<string, unknown>) => {
+    const bilgi = tipler.tipler.find((t) => t.tip === yeniTip);
+    setTip(yeniTip);
+    setDegerler(Object.fromEntries((bilgi?.alanlar ?? []).map((a) => {
+      const bulunan = ayarlar[a.ad];
+      return [a.ad, bulunan === undefined || bulunan === null ? baslangicDegeri(a, null) : String(bulunan)];
+    })));
+    setDeneme(null);
+    setGelismis(false);
+    setAsama('form');
+  };
+
+  // Liste kendiliğinden bulunamadı, kullanıcı örneklere bakıp duyuru listesini seçti.
+  const adaySec = (aday: ListeAdayi) => {
+    setBulma({
+      bulundu: true, tip: aday.tip, tip_etiketi: 'seçtiğiniz liste', ayarlar: aday.ayarlar, ornekler: aday.ornekler, adimlar: [],
+      onerilen_ad: etiket,
+      aciklama: 'Listede tarih okunamadığı için şu an sitede duran duyurular eski sayılır, bundan sonra eklenenler rapora girer.',
+    });
+    formuDoldur(aday.tip, aday.ayarlar);
+  };
+
   // "Bul", adresi sunucuya gönder, tip bulunduysa formu bulunan ayarlarla doldurup forma geç.
   const bul = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,17 +326,7 @@ const KaynakFormu: React.FC<{
       const s = await api.post<BulmaSonucu>('/kaynaklar/bul', { adres });
       setBulma(s);
       if (!etiket && s.onerilen_ad) setEtiket(s.onerilen_ad);
-      if (s.bulundu && s.tip) {
-        const bilgi = tipler.tipler.find((t) => t.tip === s.tip);
-        setTip(s.tip);
-        setDegerler(Object.fromEntries((bilgi?.alanlar ?? []).map((a) => {
-          const bulunan = s.ayarlar?.[a.ad];
-          return [a.ad, bulunan === undefined || bulunan === null ? baslangicDegeri(a, null) : String(bulunan)];
-        })));
-        setDeneme(null);
-        setGelismis(false);
-        setAsama('form');
-      }
+      if (s.bulundu && s.tip) formuDoldur(s.tip, s.ayarlar ?? {});
     } catch (err) {
       setHata(err instanceof Error ? err.message : 'Adres denenemedi.');
     } finally {
@@ -390,13 +403,13 @@ const KaynakFormu: React.FC<{
           <form onSubmit={bul} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto">
             <label className="block space-y-1">
               <span className="block font-semibold text-stone-700">Sitenin adresi</span>
-              <span className="block text-stone-500">Duyuruların listelendiği sayfa (ör. https://www.kurum.gov.tr/duyurular). Biliyorsanız RSS ya da API adresi de olur.</span>
-              <input type="url" required autoFocus value={adres} onChange={(e) => setAdres(e.target.value)} placeholder="https://"
+              <span className="block text-stone-500">Kurumun duyurular sayfasını açıp adresini buraya yapıştırın (ör. https://www.kurum.gov.tr/duyurular). Yalnız ana sayfa adresi de olur.</span>
+              <input type="text" inputMode="url" required autoFocus value={adres} onChange={(e) => setAdres(e.target.value)} placeholder="https://"
                 className="w-full p-2.5 rounded-lg border border-paper-300 bg-white font-mono" />
             </label>
-            <p className="text-stone-500">Sırayla denenir: <strong>WordPress veri servisi</strong> → <strong>RSS/Atom akışı</strong> → <strong>sayfadaki duyuru listesi</strong>. İlk uyan seçilir; hiçbir şey kaydedilmez.</p>
+            <p className="text-stone-500">Duyuru listesi kendiliğinden bulunur, başka bir şey yapmanız gerekmez. Bazı sitelerde bir dakika sürebilir. Siz kaydedene kadar hiçbir şey eklenmez.</p>
             {hata && <MesajKutusu tur="hata">{hata}</MesajKutusu>}
-            {bulma && !bulma.bulundu && <BulunamadiKutusu sonuc={bulma} />}
+            {bulma && !bulma.bulundu && <BulunamadiKutusu sonuc={bulma} onSec={adaySec} />}
             <div className="pt-3 border-t border-paper-200 flex flex-col-reverse sm:flex-row justify-between gap-2">
               <button type="button" onClick={elleAyarla} className="w-full sm:w-auto px-4 py-2 text-stone-600 hover:bg-paper-200 rounded-lg cursor-pointer">
                 Ayarları elle gir (gelişmiş)
@@ -404,7 +417,7 @@ const KaynakFormu: React.FC<{
               <button type="submit" disabled={ariyor}
                 className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 bg-petrol text-white rounded-lg font-semibold hover:bg-petrol-dark disabled:opacity-60 cursor-pointer">
                 <Search className="w-3.5 h-3.5" />
-                {ariyor ? 'Aranıyor… (birkaç saniye)' : 'Bul'}
+                {ariyor ? 'Aranıyor… (bir dakika sürebilir)' : 'Bul'}
               </button>
             </div>
           </form>
@@ -506,6 +519,9 @@ const BulunduKutusu: React.FC<{ sonuc: BulmaSonucu }> = ({ sonuc }) => (
       <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
       <div><strong>Bulundu: {sonuc.tip_etiketi}.</strong> {sonuc.aciklama}</div>
     </div>
+    {typeof sonuc.ayarlar?.liste_url === 'string' && (
+      <div className="wrap-break-word">Taranacak sayfa: <span className="font-mono">{sonuc.ayarlar.liste_url}</span></div>
+    )}
     {sonuc.ornekler && sonuc.ornekler.length > 0 && (
       <div>
         <div className="font-semibold text-emerald-900 mb-1">Okunan son duyurular:</div>
@@ -530,16 +546,28 @@ const BulunduKutusu: React.FC<{ sonuc: BulmaSonucu }> = ({ sonuc }) => (
   </div>
 );
 
-// "Bulunamadı" kutusu, her yolun neden olmadığı.
-const BulunamadiKutusu: React.FC<{ sonuc: BulmaSonucu }> = ({ sonuc }) => (
+// "Bulunamadı" kutusu, sayfadaki listeler (kullanıcı duyuru olanı seçer) ve ayrıntıda her yolun neden olmadığı.
+const BulunamadiKutusu: React.FC<{ sonuc: BulmaSonucu; onSec: (a: ListeAdayi) => void }> = ({ sonuc, onSec }) => (
   <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 space-y-2">
     <div className="flex items-start gap-2">
       <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
       <span>{sonuc.aciklama}</span>
     </div>
-    <ul className="space-y-0.5 pl-6 list-disc text-amber-900">
-      {sonuc.adimlar.map((a) => <li key={a.yol}><strong>{a.yol}:</strong> {a.not}</li>)}
-    </ul>
+    {sonuc.adaylar?.map((aday) => (
+      <div key={`${aday.ayarlar.oge} ${aday.ayarlar.baslik}`} className="p-2 rounded-lg bg-white/70 border border-amber-200 flex flex-col sm:flex-row sm:items-center gap-2">
+        <ul className="min-w-0 grow space-y-0.5 pl-4 list-disc text-stone-900">
+          {aday.ornekler.map((o) => <li key={o.url} className="wrap-break-word">{o.baslik}</li>)}
+        </ul>
+        <button type="button" onClick={() => onSec(aday)}
+          className="shrink-0 px-3 py-1.5 rounded-lg border border-petrol text-petrol font-semibold hover:bg-petrol/5 cursor-pointer">Duyurular bunlar</button>
+      </div>
+    ))}
+    <details>
+      <summary className="cursor-pointer text-amber-900">Ayrıntı</summary>
+      <ul className="space-y-0.5 pl-6 list-disc text-amber-900">
+        {sonuc.adimlar.map((a, i) => <li key={i}><strong>{a.yol}:</strong> {a.not}</li>)}
+      </ul>
+    </details>
   </div>
 );
 

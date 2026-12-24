@@ -6,8 +6,11 @@ Yollar en sağlamdan en kırılgana doğru sırayla denenir, ilk uyan seçilir.
   3. Düz HTML. Sayfada tekrar eden "tarih ve başlık linki" kutuları aranır. Liste, başlık ve tarih seçicileri
      bunlardan çıkarılır ve gerçekten okuyabildiği doğrulanır. İçerik seçicisi ilk duyuru sayfalarının ana metin
      kutusundan çıkarılır ve hepsinde çalıştığı doğrulanır.
-Hiçbiri olmazsa her adımın neden olmadığı döner ve panel elle ayar formunu açar. Sayfa JavaScript'le oluşuyorsa
-bu da söylenir, o zaman tarayıcı tipi gerekir ve panelden eklenmez.
+  4. Tarayıcı. Sayfa JavaScript'le doluyorsa sunucudaki Chromium'da açılır ve aynı liste orada aranır; duyurular bir
+     düğmenin ya da sekmenin arkasındaysa ona basılır.
+Ana sayfa ya da yanlış sayfa girilmişse sitedeki "Duyurular" bağlantıları da aynı yollarla denenir. Yine bulunamazsa
+sayfadaki bağlantı listeleri örnekleriyle döner (`adaylar`), kullanıcı duyuru olanı seçer. Site otomatik erişimi
+engelliyorsa (güvenlik duvarı, robot doğrulaması) bu açıkça söylenir, aşılmaya çalışılmaz.
 
 Hiçbir şey kaydetmez. Her istek iç ağ kontrolünden geçer, yönlendirmeler de elle takip edilip kontrol edilir.
 """
@@ -15,6 +18,7 @@ Hiçbir şey kaydetmez. Her istek iç ağ kontrolünden geçer, yönlendirmeler 
 # Panelde "Yeni kaynak" eklerken sadece adres girilir, bu dosya o adresin hangi tipte okunabileceğini kendisi bulur.
 # Önce WordPress servisi, sonra RSS akışı, en son sayfadaki listeden seçicileri tahmin etmeyi dener.
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 # urlencode sözlüğü adres parametresine çevirir, urlsplit adresi parçalarına ayırır.
@@ -26,7 +30,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser, LexborNode as Node
 
 from mevzuat.filtre import tr_kucuk
 from mevzuat.http import make_client
-from mevzuat.icerik import ana_icerik_dugumu, gizlileri_at, html_coz
+from mevzuat.icerik import ana_icerik_dugumu, ana_metin, gizlileri_at, html_coz
 from mevzuat.kaynak_yonetimi import (
     DENE_EN_FAZLA_BAYT,
     DENE_ZAMAN_ASIMI,
@@ -34,7 +38,8 @@ from mevzuat.kaynak_yonetimi import (
     Cozumleyici,
     guvenli_url,
 )
-from mevzuat.sources.liste import parse_icerik, parse_liste, tarih_oku
+from mevzuat.sources import tarayici
+from mevzuat.sources.liste import BelgeCikti, engel_sayfasi_mi, parse_icerik, parse_liste, tarih_oku
 from mevzuat.sources.rss import akis_mi, parse_akis
 from mevzuat.sources.wordpress import parse_posts
 
@@ -53,6 +58,11 @@ _DEGER = re.compile(r"^[\w-]+$")
 # "Bu yol uymadı" anlamında iç hata, mesajı panelde "neden olmadı" diye gösterilir.
 class _Yok(Exception):
     """Bu yol uymadı. Mesaj panelde "neden olmadı" olarak gösterilir."""
+
+
+# Site otomatik erişimi engelliyor.
+class _Engelli(_Yok):
+    pass
 
 
 # İndirilen bir sayfa, son adresi, ham baytları, içerik türü ve harf kodlaması.
@@ -267,18 +277,32 @@ def liste_bul(html: str, url: str) -> dict:
     """Duyuru listesi sayfasından seçicileri bulur. {oge, baslik, tarih, ogeler} döner, bulamazsa _Yok döner.
     Önce tarihi ayrı bir alanda olan listeler aranır. Yoksa tarihi başlığın içinde yazan listeler aranır,
     örneğin Ticaret Bakanlığı'ndaki gibi "… Toplantısı - 01.10.2026"."""
-    # Önce tarihi ayrı alanda olan listeleri dene, olmazsa tarihi başlığın içinde olanları.
-    try:
-        return _liste_bul(html, url, tarih_baslikta=False)
-    except _Yok as ilk:
+    # Önce tarihi ayrı alanda olan listeleri dene, olmazsa başlığın içinde, en son bağlantının başında ya da sonunda olanları.
+    ilk = None
+    for tarih_yeri in ("ayri", "baslikta", "baglantida"):
         try:
-            return _liste_bul(html, url, tarih_baslikta=True)
-        except _Yok:
-            raise ilk from None
+            return _liste_bul(html, url, tarih_yeri)
+        except _Yok as e:
+            ilk = ilk or e
+    raise ilk
 
 
-# Asıl arama. tarih_baslikta, tarih başlık yazısının içinde mi (ör. "... Toplantısı - 01.10.2026").
-def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
+# Adresin alan adı, "www." ve alt alan adı farkı sayılmaz (duyuru.kurum.gov.tr ile www.kurum.gov.tr aynı site).
+def _site(adres: str) -> str:
+    parcalar = (urlsplit(adres).hostname or "").split(".")
+    return ".".join(parcalar[-3:] if len(parcalar[-1]) == 2 else parcalar[-2:])
+
+
+# Bağlantının yazısı tarihle başlıyor ya da bitiyor mu ("01.07.2026 Basın Açıklaması", BDDK).
+def _tarihli_baglanti(d: Node) -> bool:
+    kelimeler = _metin(d).split()
+    return len(kelimeler) > 3 and bool(tarih_oku(" ".join(kelimeler[:3])) or tarih_oku(" ".join(kelimeler[-3:])))
+
+
+# Asıl arama. tarih_yeri: "ayri" kendi kutusunda, "baslikta" başlık yazısının içinde (ör. "... Toplantısı - 01.10.2026"),
+# "baglantida" doğrudan duyuru bağlantısının içinde.
+def _liste_bul(html: str, url: str, tarih_yeri: str) -> dict:
+    tarih_baslikta = tarih_yeri != "ayri"
     # Sayfayı ağaca çevir, kod bloklarını sil.
     agac = HTMLParser(html)
     for d in agac.css("script, style, noscript"):
@@ -289,6 +313,10 @@ def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
     # Önce sayfadaki tarih gibi görünen bütün kısa yazıları bul.
     tarihler = []
     for d in govde.traverse():
+        if tarih_yeri == "baglantida":
+            if d.tag == "a" and _tarihli_baglanti(d):
+                tarihler.append(d)
+            continue
         if d.tag in ("-text", "a"):  # başlık linkindeki tarih ("… 01.10.2026 tarihli …") liste tarihi değildir
             continue
         metin = _metin(d)
@@ -308,6 +336,10 @@ def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
     gruplar: dict[tuple[str, str], dict[int, tuple[Node, Node]]] = {}
     for t in tarihler:
         kutu = t
+        # Aynı kutuda birden çok tarihli bağlantı varsa her duyurunun kutusu bağlantının kendisidir.
+        if tarih_yeri == "baglantida" and sum(a.mem_id in idler for a in t.parent.css("a")) > 1:
+            gruplar.setdefault((_basit(t), _kimlikli(t.parent)), {})[t.mem_id] = (t, t)
+            continue
         for _ in range(8):
             kutu = kutu.parent
             if kutu is None or kutu.tag in ("body", "html"):
@@ -325,16 +357,16 @@ def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
 
     # Sonra en kalabalık gruptan başlayarak her grup için seçicileri dene.
     adaylar = sorted(gruplar.items(), key=lambda g: len(g[1]), reverse=True)
+    baska_sitede = None
     for (oge_basit, ebeveyn), uyeler in adaylar:
         # 3'ten az elemanlı grup liste sayılmaz (sıralı olduğu için sonrakiler de az).
         if len(uyeler) < EN_AZ_OGE:
             break
-        kutular = [k for k, _ in uyeler.values()]
-        tarih_dugumleri = [t for _, t in uyeler.values()]
-        # Her kutunun başlığını bul, bulunamayan varsa bu grup olmaz.
-        basliklar = [_baslik_dugumu(k, tarih_idler) for k in kutular]
-        if any(b is None for b in basliklar):
+        # Her kutunun başlığını bul, başlığı olmayan kutu duyuru değildir.
+        uclu = [(k, t, b) for k, t in uyeler.values() if (b := _baslik_dugumu(k, tarih_idler)) is not None]
+        if len(uclu) < EN_AZ_OGE:
             continue
+        kutular, tarih_dugumleri, basliklar = (list(x) for x in zip(*uclu))
         # Başlık ve tarih için bütün kutularda çalışan seçicileri bul.
         baslik = _goreli_secici(kutular, basliklar)
         tarih = _goreli_secici(kutular, tarih_dugumleri)
@@ -358,7 +390,13 @@ def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
         # Okunan sayı gruptaki kutu sayısına en yakın (ve tercih sırası önde) olanı seç.
         if sonuclar:
             _, _, oge, ogeler = min(sonuclar, key=lambda s: s[:2])
-            return {"oge": oge, "baslik": baslik, "tarih": tarih, "ogeler": ogeler}
+            bulunan = {"oge": oge, "baslik": baslik, "tarih": tarih, "ogeler": ogeler}
+            # Bağlantıların çoğu başka siteye gidiyorsa (video, sosyal medya kutusu) önce öteki listelere bakılır.
+            if sum(_site(o.url) == _site(url) for o in ogeler) * 2 >= len(ogeler):
+                return bulunan
+            baska_sitede = baska_sitede or bulunan
+    if baska_sitede:
+        return baska_sitede
     raise _Yok("sayfada tekrar eden \"tarih + başlık linki\" kutuları bulunamadı")
 
 
@@ -430,27 +468,32 @@ def _basligi_iceriyor(metin: str, baslik: str) -> bool:
 
 
 # İçerik seçicisini bulur, ilk 3 duyuru sayfasını indirip karşılaştırır, hepsinde doğru metni veren seçiciyi seçer.
-def icerik_secicisi_bul(client, duyurular: list[tuple[str, str]], cozumle) -> tuple[str, str]:
+def icerik_secicisi_bul(client, duyurular: list[tuple[str, str]], cozumle, getir=None) -> tuple[str, str]:
     """Bütün duyuru sayfalarında (adres ve başlık) o sayfanın kendi metnini bulan seçiciyi ve ilk sayfadan bir parçayı döner.
     Sayfalar karşılaştırılır, her sayfada aynı olan metin (menü gibi) içerik sayılmaz."""
-    sayfalar, basliklar, belge_var = [], [], False
+    getir = getir or (lambda u: _getir(client, u, cozumle, ("https", "http")))
+    sayfalar, basliklar, belge_var, engel_var = [], [], False, False
     # İlk 3 duyuru sayfasını indir.
     for u, baslik in duyurular[:ICERIK_SAYFA_SAYISI]:
         try:
-            sayfa = _getir(client, u, cozumle, ("https", "http"))
+            sayfa = getir(u)
         except (httpx.HTTPError, ValueError, _Yok):
             continue
         # Duyuru web sayfası değil doğrudan PDF, metni taramada belgenin kendisinden okunur.
         if "pdf" in sayfa.tur or sayfa.veri[:5] == b"%PDF-":
             belge_var = True
             continue
+        # Site bu sayfada güvenlik uyarısı gösterdi, öteki sayfalara bakılır.
+        if engel_sayfasi_mi(sayfa.html):
+            engel_var = True
+            continue
         sayfalar.append(sayfa.html)
         basliklar.append(baslik)
-    # Bütün duyurular PDF ise seçici kullanılmaz, ileride sayfa olarak gelen bir duyurunun tamamı okunsun.
+    # Bütün duyurular PDF ise seçici yok, ileride sayfa olarak gelen duyurunun ana metni kendiliğinden bulunur.
     if not sayfalar and belge_var:
-        return "body", "Duyurular doğrudan PDF belgesi, metin taramada belgeden okunur."
+        return "", "Duyurular doğrudan PDF belgesi, metin taramada belgeden okunur."
     if not sayfalar:
-        raise _Yok("duyuru sayfaları açılamadı")
+        raise _Yok("site duyuru sayfalarında otomatik erişimi engelledi" if engel_var else "duyuru sayfaları açılamadı")
     # Her sayfanın ağacını hazırla (kod blokları ve gizli öğeler silinmiş).
     agaclar = []
     for html in sayfalar:
@@ -471,17 +514,28 @@ def icerik_secicisi_bul(client, duyurular: list[tuple[str, str]], cozumle) -> tu
             kutu = ana_icerik_dugumu(agac, en_az=30)
         if kutu is not None:
             adaylar += _icerik_adaylari(kutu)
+    # Ana metin kendiliğinden bulunuyor mu. Başlığı metnin dışında gösteren sayfalar olabilir, çoğunda geçmesi yeter.
+    ana = [ana_metin(h) for h in sayfalar]
+    ana_olur = (all(len(m) >= 30 for m in ana) and len(set(ana)) == len(ana)
+                and sum(_basligi_iceriyor(m, b) for m, b in zip(ana, basliklar)) * 2 > len(ana))
     # Her adayı (ve genel "article", "main" seçicilerini) bütün sayfalarda dene.
-    for secici in dict.fromkeys([*adaylar, "article", "main"]):
+    # Karşılaştıracak ikinci sayfa yoksa seçilen kutu yalnız başlık olabilir, ana metin daha güvenli.
+    for secici in dict.fromkeys([*adaylar, "article", "main"]) if len(sayfalar) > 1 or not ana_olur else ():
         try:
             metinler = [parse_icerik(h, secici) for h in sayfalar]
         except ValueError:
+            continue
+        # Alan sitenin menüsünü de kapsıyorsa (menüdeki sözler duyuruda geçiyor sanılır) ana metin yeğlenir.
+        if ana_olur and any((k := a.css_first(secici)) is not None and k.css_first("nav, footer") for a in agaclar):
             continue
         # Her sayfada metin var, sayfalar arasında farklı (her yerde aynı olan kutu içerik değildir) ve o duyurunun
         # başlığını içeriyor.
         if (all(len(m) >= 30 for m in metinler) and len(set(metinler)) == len(metinler)
                 and all(_basligi_iceriyor(m, b) for m, b in zip(metinler, basliklar))):
             return secici, metinler[0]
+    # Ortak seçici yok: seçici boş kalır, taramada da ana metin okunur.
+    if ana_olur:
+        return "", ana[0]
     raise _Yok("duyuru sayfalarında metin alanı bulunamadı")
 
 
@@ -499,6 +553,179 @@ def _html(client, sayfa: _Sayfa, agac: HTMLParser | None, cozumle) -> dict:
                         "ayarların güncellenmesi gerekir.",
             "ornekler": [_ornek(o.baslik, o.tarih, o.url) for o in ogeler[:ORNEK_SAYISI]],
             "icerik_urls": _icerik_urls(ogeler)}
+
+
+# ---- 4. tarayıcı ----------------------------------------------------------------------------------------
+
+# Robot doğrulaması kutusu. Ancak liste bulunamadıysa ve sayfada başka yazı yoksa engel sayılır.
+_CAPTCHA = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare"], .g-recaptcha, .h-captcha, .cf-turnstile'
+_ENGEL_KODLARI = {401, 403, 406, 429}
+ENGEL_ACIKLAMASI = ("Bu site otomatik erişimi engelliyor (güvenlik duvarı ya da robot doğrulaması), bu yüzden kendiliğinden "
+                    "takip edilemez. Sitenin RSS ya da veri servisi adresi varsa onu girin.")
+# Duyuruları gösteren düğme ve sekmelerin yazısı.
+_DUGME = re.compile(r"duyuru|haber|basın a|kurul karar|tümünü|tümü$|listele|göster|sorgula|^ara$")
+_DUGME_DEGIL = re.compile(r"giriş|çerez|kabul|kapat|menü|sil|gönder|kaydet|english")
+DUGME_SAYISI = 4
+TARAYICI_BEKLEME = 10  # sn, duyuruların sayfaya gelmesi için
+BUTCE = 60.0  # sn, bütün aramanın süresi
+
+
+def _engelli_mi(html: str, durum: int | None = None) -> bool:
+    if durum in _ENGEL_KODLARI:
+        return True
+    if engel_sayfasi_mi(html):
+        return True
+    agac = HTMLParser(html)
+    for d in agac.css("script, style"):
+        d.decompose()
+    return bool(agac.css_first(_CAPTCHA)) and agac.body is not None and len(_metin(agac.body)) < 1500
+
+
+def _tarayici_sayfasi(sekme: "tarayici.Sayfa") -> _Sayfa:
+    return _Sayfa(sekme.url, sekme.html().encode("utf-8"), "text/html", "utf-8")
+
+
+def _liste_var_mi(sekme: "tarayici.Sayfa") -> bool:
+    try:
+        liste_bul(sekme.html(), sekme.url)
+    except _Yok:
+        return False
+    return True
+
+
+# Sayfayı açar, duyuru listesi gelene ya da sayfa değişmeyi bırakana kadar bekler.
+def _tarayicida_ac(sekme: "tarayici.Sayfa", adres: str, cozumle) -> bool:
+    try:
+        sekme.ac(guvenli_url(adres, cozumle))
+    except (ValueError, BelgeCikti) as e:
+        raise _Yok(str(e)) from e
+    onceki, ayni = 0, 0
+    for _ in range(TARAYICI_BEKLEME):
+        sekme.bekle(1000)
+        if _liste_var_mi(sekme):
+            return True
+        uzunluk = len(sekme.html())
+        ayni = ayni + 1 if uzunluk == onceki else 0
+        onceki = uzunluk
+        if ayni >= 4:
+            break
+    return False
+
+
+# Duyuru sayfası tarayıcıda açılır, taramada da öyle okunacak.
+def _tarayici_detay(sekme: "tarayici.Sayfa", client, cozumle) -> Callable[[str], _Sayfa]:
+    def getir(u: str) -> _Sayfa:
+        if urlsplit(u).path.lower().endswith(".pdf"):
+            return _Sayfa(u, b"%PDF-", "application/pdf", None)
+        try:
+            sekme.ac(guvenli_url(u, cozumle, ("https", "http")))
+        except BelgeCikti:
+            return _Sayfa(u, b"%PDF-", "application/pdf", None)
+        sekme.dolmasini_bekle("body")
+        return _tarayici_sayfasi(sekme)
+    return getir
+
+
+# Dördüncü yol, sayfayı tarayıcıda açar. Liste yoksa duyuruları açan düğmelere basmayı dener.
+def _tarayici_yolu(sekme: "tarayici.Sayfa", client, adres: str, cozumle, dugmeler: bool, bitis: float) -> dict:
+    tikla = ""
+    if not _tarayicida_ac(sekme, adres, cozumle):
+        if _engelli_mi(sekme.html(), sekme.durum):
+            raise _Engelli("site otomatik erişimi engelliyor")
+        adaylar = [y for y in sekme.dugmeler() if _DUGME.search(tr_kucuk(y)) and not _DUGME_DEGIL.search(tr_kucuk(y))]
+        for yazi in adaylar[:DUGME_SAYISI] if dugmeler else ():
+            if time.monotonic() > bitis:
+                break
+            try:
+                if tarayici.tikla_ve_bekle(sekme, yazi, lambda: _liste_var_mi(sekme)):
+                    tikla = yazi
+                    break
+                if sekme.url.split("#")[0] != adres.split("#")[0]:
+                    sekme.ac(guvenli_url(adres, cozumle))
+            except (ValueError, BelgeCikti):
+                continue
+    sonuc = _html(client, _tarayici_sayfasi(sekme), HTMLParser(sekme.html()), cozumle)
+    sonuc["tip"] = "tarayici"
+    if tikla:
+        # Düğmeye girilen sayfada basılır, sayfanın son adresinde değil.
+        sonuc["ayarlar"] |= {"liste_url": adres, "tikla": tikla}
+    sonuc["aciklama"] = "Bu sitenin duyuruları JavaScript ile yükleniyor, sayfa tarayıcıda açılarak okunacak. " + sonuc["aciklama"]
+    return sonuc
+
+
+# ---- sitedeki duyuru sayfası ve kullanıcının seçeceği listeler ------------------------------------------
+
+_DUYURU_BAGLANTISI = re.compile(r"(?:(?:tüm|bütün|basın|genel|kurum)\s+)?duyuru(?:lar|lar[ıi]|lar[ıi]m[ıi]z)?(?:\s+ve\s+haberler)?|"
+                                r"haberler\s+(?:ve|&)\s+duyurular|(?:tüm\s+)?haberler|basın\s+(?:açıklamaları|bültenleri)")
+BAGLANTI_SAYISI = 3
+ADAY_SAYISI = 4
+ADAY_ORNEK = 4
+
+
+def _karsilama_gec(client, sayfa: _Sayfa, cozumle) -> _Sayfa:
+    """Birkaç bağlantılı karşılama sayfasıysa "Ana sayfayı ziyaret et" bağlantısının gittiği sayfa."""
+    if "html" not in sayfa.tur or urlsplit(sayfa.url).path.strip("/"):
+        return sayfa
+    baglantilar = HTMLParser(sayfa.html).css("a[href]")
+    if len(baglantilar) <= 15:
+        for a in baglantilar:
+            adres = urljoin(sayfa.url, a.attributes["href"] or "")
+            if "ana sayfa" in tr_kucuk(_metin(a)) and _site(adres) == _site(sayfa.url) and adres != sayfa.url:
+                try:
+                    return _getir(client, adres, cozumle)
+                except (httpx.HTTPError, _Yok):
+                    break
+    return sayfa
+
+
+def _duyuru_baglantilari(agac: HTMLParser, url: str) -> list[str]:
+    """Sayfadaki "Duyurular", "Tüm Duyurular", "Haberler" gibi bağlantılar (aynı site). Duyuru yazanlar önce."""
+    bulunan: dict[str, int] = {}
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    for a in agac.css("a[href]"):
+        yazi = tr_kucuk(_metin(a)).strip(" :»›>")
+        # Yazısı "Tümünü gör" olsa da adresi /duyurular ile bitiyorsa duyuru sayfasıdır.
+        yol = urlsplit(a.attributes.get("href") or "").path.rstrip("/").lower()
+        if yol.endswith(("/duyurular", "/tum-duyurular", "/duyuru")):
+            yazi = "tüm duyurular"
+        elif not _DUYURU_BAGLANTISI.fullmatch(yazi):
+            continue
+        adres = urljoin(url, (a.attributes.get("href") or "").strip()).split("#")[0]
+        p = urlsplit(adres)
+        if p.scheme != "https" or (p.hostname or "").removeprefix("www.") != host or adres.rstrip("/") == url.split("#")[0].rstrip("/"):
+            continue
+        sira = 0 if yazi.startswith(("tüm duyuru", "bütün duyuru")) else 1 if "duyuru" in yazi else 2
+        bulunan[adres] = min(sira, bulunan.get(adres, 9))
+    return sorted(bulunan, key=bulunan.get)[:BAGLANTI_SAYISI]
+
+
+def aday_listeler(html: str, url: str) -> list[dict]:
+    """Sayfada aynı biçimde tekrar eden bağlantı listeleri, uzun yazılılar önce. Tarih aranmaz; hangisinin duyuru olduğunu
+    kullanıcı örneklere bakarak seçer."""
+    agac = HTMLParser(html)
+    for d in agac.css("script, style, noscript, nav, footer"):
+        d.decompose()
+    gruplar: dict[tuple[str, str], list[Node]] = {}
+    for a in agac.css("a[href]"):
+        if len(_metin(a)) < 20 or a.parent is None or _baslik_linki(a) is None:
+            continue
+        kutu = a if len(a.parent.css("a[href]")) > 1 or a.parent.tag == "body" else a.parent
+        gruplar.setdefault((f"{_kimlikli(kutu.parent)} > {_basit(kutu)}", _basit(a)), []).append(a)
+    adaylar = []
+    for (oge, baslik), uyeler in gruplar.items():
+        if len(uyeler) < EN_AZ_OGE:
+            continue
+        try:
+            ogeler = parse_liste(html, url, oge, baslik, "")
+        except ValueError:
+            continue
+        if len(ogeler) >= EN_AZ_OGE:
+            ortalama = sum(len(o.baslik) for o in ogeler) / len(ogeler)
+            adaylar.append((min(ortalama, 100) * min(len(ogeler), 10), oge, baslik, ogeler))
+    adaylar.sort(key=lambda a: -a[0])
+    return [{"ayarlar": {"liste_url": url, "oge": oge, "baslik": baslik},
+             "ornekler": [_ornek(o.baslik, o.tarih, o.url) for o in ogeler[:ADAY_ORNEK]]}
+            for _, oge, baslik, ogeler in adaylar[:ADAY_SAYISI]]
 
 
 # ---- hepsi ---------------------------------------------------------------------------------------------
@@ -524,25 +751,44 @@ def _javascript_mi(sayfa: _Sayfa, adimlar: list[dict]) -> bool:
 def bul(adres: str, client: httpx.Client | None = None, cozumle: Cozumleyici | None = None) -> dict:
     """Bir sözlük döner. Alanları bulundu, tip, tip_etiketi, ayarlar, aciklama, onerilen_ad, ornekler, icerik_ornegi ve adimlar.
     adimlar her biri yol, sonuc ve not alanı olan bir listedir. Adrese hiç ulaşılamazsa ValueError verir."""
+    # Adres "www.kurum.gov.tr" ya da http:// ile yapıştırılmış olabilir.
+    adres = adres.strip()
+    if adres and "://" not in adres:
+        adres = "https://" + adres
+    adres = re.sub(r"^http://", "https://", adres, flags=re.I)
     # İstemci verilmediyse kısa zaman aşımlı, boyut sınırlı kendi istemcimizi aç.
     kendi = client is None
     client = client or make_client(zaman_asimi=DENE_ZAMAN_ASIMI, en_fazla_bayt=DENE_EN_FAZLA_BAYT)
     try:
         yollar = _YOLLAR
         adimlar = []
-        engel = None
+        engel, engel_kodu = None, None
         try:
             # Adresi indir, ulaşılamıyorsa anlaşılır hata.
-            sayfa = _getir(client, adres, cozumle)
+            try:
+                sayfa = _getir(client, adres, cozumle)
+            except httpx.HTTPStatusError as e:
+                kok = urljoin(adres, "/")
+                if e.response.status_code != 404 or adres == kok:
+                    raise
+                # Sayfa kaldırılmış ya da adres yanlış yazılmış, sitenin ana sayfasından duyuru sayfası aranır.
+                adimlar.append({"yol": "Sayfa", "sonuc": "yok", "not": "böyle bir sayfa yok (404), sitenin ana sayfasından aranıyor"})
+                try:
+                    sayfa = _getir(client, kok, cozumle)
+                except httpx.HTTPError:
+                    raise e from None
+            sayfa = _karsilama_gec(client, sayfa, cozumle)
         except _Yok as e:
             raise ValueError(f"Adres açılamadı: {e}") from e
         except httpx.HTTPStatusError as e:
             # Site sayfayı engelledi ya da sayfa yok (403, 404). Akış adresleri yine açık olabilir, sadece onları dene.
-            engel = ValueError(f"Adrese ulaşılamadı: {e.__class__.__name__} ({e})")
+            engel, engel_kodu = ValueError(f"Adrese ulaşılamadı: {e.__class__.__name__} ({e})"), e.response.status_code
             sayfa = _Sayfa(adres, b"", "", None)
             yollar = [y for y in _YOLLAR if y[1] is _rss]
             adimlar.append({"yol": "Sayfa", "sonuc": "yok",
                             "not": f"sayfa açılmadı ({e.response.status_code}), sadece akış adresleri denendi"})
+        except httpx.TimeoutException as e:
+            raise ValueError("Adrese ulaşılamadı: site zamanında yanıt vermedi. Birkaç dakika sonra yeniden deneyin.") from e
         except httpx.HTTPError as e:
             raise ValueError(f"Adrese ulaşılamadı: {e.__class__.__name__} ({e})") from e
         # Sayfa akış ya da JSON değilse HTML ağacına çevir.
@@ -550,41 +796,111 @@ def bul(adres: str, client: httpx.Client | None = None, cozumle: Cozumleyici | N
         # Sayfanın <title>'ı önerilen ad olarak kullanılır.
         baslik = agac.css_first("title") if agac is not None else None
         onerilen = " ".join(baslik.text().split())[:100] if baslik is not None else ""
-        # Yolları sırayla dene, her birinin sonucunu "adımlar" listesine yaz (panelde gösteriliyor).
-        for ad, yol in yollar:
+        bitis = time.monotonic() + BUTCE
+
+        # Bir yolu dener, sonucu "adımlar" listesine yazar (panelde gösteriliyor). Bulunduysa panelin istediği cevabı döner.
+        def dene(ad: str, yol: Callable[[], dict], getir=None) -> dict | None:
             try:
-                sonuc = yol(client, sayfa, agac, cozumle)
+                sonuc = yol()
+                icerik_ornegi = None
+                # HTML, RSS ve tarayıcı için içerik seçicisini de bulmaya çalış.
+                if "icerik_urls" in sonuc:
+                    try:
+                        secici, icerik_ornegi = icerik_secicisi_bul(client, sonuc.pop("icerik_urls"), cozumle, getir)
+                    except _Yok as e:
+                        if sonuc["tip"] != "rss":
+                            raise _Yok(f"liste bulundu ama {e}") from e
+                    else:
+                        sonuc["ayarlar"] |= {"icerik": secici} if secici else {}
             except _Yok as e:
                 adimlar.append({"yol": ad, "sonuc": "yok", "not": str(e)})
-                continue
+                if isinstance(e, _Engelli):
+                    raise
+                return None
             except httpx.HTTPError as e:
                 adimlar.append({"yol": ad, "sonuc": "yok", "not": f"istek başarısız ({e.__class__.__name__})"})
-                continue
-            # HTML ve RSS için içerik seçicisini de bulmaya çalış.
-            icerik_ornegi = None
-            if sonuc["tip"] in ("html", "rss"):
-                try:
-                    secici, icerik_ornegi = icerik_secicisi_bul(client, sonuc.pop("icerik_urls"), cozumle)
-                except _Yok as e:
-                    if sonuc["tip"] == "html":  # html tipinde içerik seçicisi zorunlu
-                        adimlar.append({"yol": ad, "sonuc": "yok", "not": f"liste bulundu ama {e}"})
-                        continue
-                else:
-                    sonuc["ayarlar"]["icerik"] = secici
-            # Bulundu, sonucu panelin istediği biçimde döndür.
+                return None
             adimlar.append({"yol": ad, "sonuc": "bulundu", "not": sonuc["aciklama"]})
             return {"bulundu": True, **sonuc, "tip_etiketi": TIP_FORMLARI[sonuc["tip"]].etiket,
                     "onerilen_ad": onerilen, "icerik_ornegi": (icerik_ornegi or "")[:500] or None, "adimlar": adimlar}
+
+        def baska_sayfa(adres: str) -> dict:
+            s = _getir(client, adres, cozumle)
+            return _html(client, s, HTMLParser(s.html), cozumle)
+
+        baglantilar = _duyuru_baglantilari(agac, sayfa.url) if agac is not None else []
+        # Ana sayfa girildiyse önce sitenin duyuru sayfasına bakılır, ana sayfadaki liste haber kutusu olabilir.
+        ana_sayfa = urlsplit(sayfa.url).path.strip("/").lower() in ("", "tr", "index.html", "index.aspx", "anasayfa", "default.aspx")
+
+        def baglantilari_dene() -> dict | None:
+            for adres_ in baglantilar:
+                if time.monotonic() < bitis and (r := dene(f"Sitedeki duyuru sayfası ({adres_})", lambda: baska_sayfa(adres_))):
+                    return r
+            return None
+
+        for ad, yol in yollar:
+            if yol is _html and ana_sayfa and (r := baglantilari_dene()):
+                return r
+            if r := dene(ad, lambda: yol(client, sayfa, agac, cozumle)):
+                return r
         # Sayfa açılmamıştı ve akış da bulunamadıysa asıl hatayı ver.
         if engel:
+            if engel_kodu in _ENGEL_KODLARI:
+                return {"bulundu": False, "aciklama": ENGEL_ACIKLAMASI, "onerilen_ad": onerilen, "adimlar": adimlar}
             raise engel
-        # Hiçbir yol olmadı.
-        aciklama = "Otomatik bulunamadı; ayarları elle girebilirsiniz."
-        if agac is not None and _javascript_mi(sayfa, adimlar):
-            aciklama = ("Duyuru listesi bu sayfaya JavaScript'le sonradan yükleniyor; düz HTML olarak okunamıyor. "
-                        "Sitede RSS ya da veri servisi (API) adresi varsa onu girin. Yoksa bu site panelden "
-                        "eklenemez (tarayıcı tipi gerekir; sunucu yöneticisine danışın).")
-        return {"bulundu": False, "aciklama": aciklama, "onerilen_ad": onerilen, "adimlar": adimlar}
+        if agac is None:
+            return {"bulundu": False, "aciklama": "Otomatik bulunamadı; duyuruların listelendiği web sayfasının adresini girin.",
+                    "onerilen_ad": onerilen, "adimlar": adimlar}
+
+        # Düz sayfada yoksa tarayıcıda aç. Engel sayfası geldiyse tarayıcıyla zorlanmaz.
+        engelli = duz_engelli = _engelli_mi(sayfa.html)
+        javascript = _javascript_mi(sayfa, adimlar)
+        aday_html, aday_url, aday_tip = sayfa.html, sayfa.url, "html"
+        if not engelli:
+            try:
+                with tarayici.ac() as sekme:
+                    getir = _tarayici_detay(sekme, client, cozumle)
+                    # Ana sayfada kendi listesi değil önce duyuru sayfası aranır (düz sayfada bağlantı görünmüyor olabilir).
+                    if ana_sayfa:
+                        _tarayicida_ac(sekme, sayfa.url, cozumle)
+                        baglantilar = baglantilar or _duyuru_baglantilari(HTMLParser(sekme.html()), sekme.url)
+                        for adres_ in baglantilar[:2]:
+                            if r := dene(f"Tarayıcıda açma ({adres_})",
+                                         lambda: _tarayici_yolu(sekme, client, adres_, cozumle, False, bitis), getir):
+                                return r
+                    if r := dene("Tarayıcıda açma", lambda: _tarayici_yolu(sekme, client, sayfa.url, cozumle, True, bitis), getir):
+                        return r
+                    if javascript:
+                        _tarayicida_ac(sekme, sayfa.url, cozumle)
+                        aday_html, aday_url, aday_tip = sekme.html(), sekme.url, "tarayici"
+                        baglantilar = baglantilar or _duyuru_baglantilari(HTMLParser(aday_html), aday_url)
+                    if not ana_sayfa and (r := baglantilari_dene()):
+                        return r
+                    for adres_ in baglantilar[:2] if not ana_sayfa and time.monotonic() < bitis else ():
+                        if r := dene(f"Tarayıcıda açma ({adres_})",
+                                     lambda: _tarayici_yolu(sekme, client, adres_, cozumle, False, bitis), getir):
+                            return r
+            except _Engelli:
+                engelli = True
+            except tarayici.TarayiciYok as e:
+                adimlar.append({"yol": "Tarayıcıda açma", "sonuc": "yok", "not": str(e)})
+                if not ana_sayfa and (r := baglantilari_dene()):
+                    return r
+            except _Yok as e:
+                adimlar.append({"yol": "Tarayıcıda açma", "sonuc": "yok", "not": str(e)})
+        # Hiçbir yol olmadı, sayfadaki listeleri kullanıcıya göster. Site yalnız tarayıcıyı engelliyorsa düz sayfadakiler.
+        adaylar = [{**a, "tip": aday_tip} for a in aday_listeler(aday_html, aday_url)
+                   ] if aday_url.startswith("https://") and not duz_engelli else []
+        if engelli and not adaylar:
+            aciklama = ENGEL_ACIKLAMASI
+        elif adaylar:
+            aciklama = "Duyuru listesi kendiliğinden seçilemedi. Aşağıdakilerden hangisi duyurular ise onu seçin."
+        elif javascript:
+            aciklama = ("Duyuru listesi bu sayfaya JavaScript'le sonradan yükleniyor ve okunamadı. Duyuruların listelendiği "
+                        "sayfanın adresini girdiğinizden emin olun; sitenin RSS adresi varsa onu da girebilirsiniz.")
+        else:
+            aciklama = "Bu sayfada duyuru listesi bulunamadı. Duyuruların listelendiği sayfayı açıp adresini buraya yapıştırın."
+        return {"bulundu": False, "aciklama": aciklama, "onerilen_ad": onerilen, "adimlar": adimlar, "adaylar": adaylar}
     finally:
         if kendi:
             client.close()

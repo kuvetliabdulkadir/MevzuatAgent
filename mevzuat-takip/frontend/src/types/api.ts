@@ -431,6 +431,12 @@ export interface BulmaSonucu {
   ornekler?: { baslik: string; tarih: string; url: string }[];
   icerik_ornegi?: string | null; // ilk duyurunun sayfasından okunan metin (doğru alan mı, kullanıcı görsün)
   adimlar: BulmaAdimi[];
+  adaylar?: ListeAdayi[]; // bulunamadıysa sayfadaki bağlantı listeleri, kullanıcı duyuru olanı seçer
+}
+export interface ListeAdayi {
+  tip: string;
+  ayarlar: Record<string, unknown>;
+  ornekler: { baslik: string; tarih: string; url: string }[];
 }
 
 // Sol menünün bir öğesi (veritabanından, /api/menu). adres doluysa yeni sekmede açılan bağlantıdır.

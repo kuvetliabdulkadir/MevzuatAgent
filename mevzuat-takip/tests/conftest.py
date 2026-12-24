@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import pytest
 
 from mevzuat import ocr
@@ -40,7 +42,13 @@ def gercek_tarayici_yok(monkeypatch):
     def yasak(url, bekle):
         raise RuntimeError(f"Testte gerçek tarayıcı açılmaz: {url}")
 
+    @contextmanager
+    def kurulu_degil():
+        raise tarayici.TarayiciYok("Testte gerçek tarayıcı açılmaz.")
+        yield
+
     monkeypatch.setattr(tarayici, "sayfa_html", yasak)
+    monkeypatch.setattr(tarayici, "ac", kurulu_degil)
 
 
 @pytest.fixture(autouse=True)

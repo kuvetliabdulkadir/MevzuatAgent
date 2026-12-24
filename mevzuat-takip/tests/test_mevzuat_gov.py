@@ -171,7 +171,7 @@ def test_baska_kaynaktaki_ayni_belge_tekrar_sayilir():
     with Session(engine) as s:
         calisma = Calisma(id=1, baslangic=SIMDI, durum="CALISIYOR", ozet={})
         s.add(calisma)
-        for dis_id, baslik in (("rg1", "İthalatta Haksız Rekabetin Önlenmesine İlişkin Tebliğ (No: 2026/31)"),
+        for dis_id, baslik in (("rg1", "İhracat Bedellerinin Kabulüne İlişkin Tebliğ (No: 2026/31)"),
                                ("rg2", "VERGİ USUL KANUNU GENEL TEBLİĞİ (SIRA NO: 597)")):
             s.add(Kayit(kaynak="resmi_gazete", dis_id=dis_id, yayin_tarihi=date(2026, 10, 1), baslik=baslik, tur="",
                         bolum="", mukerrer=0, url="u", kaynakca="k", ilgili=True, eslesmeler={}, is_kollari=[],
@@ -187,8 +187,8 @@ def test_baska_kaynaktaki_ayni_belge_tekrar_sayilir():
             s.commit()
             return s.query(Kayit).filter_by(dis_id=dis_id).one()
 
-        assert not ekle(mgov, "İTHALATTA HAKSIZ REKABETİN ÖNLENMESİNE İLİŞKİN TEBLİĞ (TEBLİĞ NO: 2026/31)", "m1", 3).ilgili
-        assert ekle(mgov, "İTHALATTA HAKSIZ REKABETİN ÖNLENMESİNE İLİŞKİN TEBLİĞ (TEBLİĞ NO: 2026/32)", "m2", 3).ilgili
+        assert not ekle(mgov, "İHRACAT BEDELLERİNİN KABULÜNE İLİŞKİN TEBLİĞ (TEBLİĞ NO: 2026/31)", "m1", 3).ilgili
+        assert ekle(mgov, "İHRACAT BEDELLERİNİN KABULÜNE İLİŞKİN TEBLİĞ (TEBLİĞ NO: 2026/32)", "m2", 3).ilgili
         assert not ekle(gib, "Vergi Usul Kanunu Genel Tebliği (Sıra No: 597) Resmi Gazete’de Yayımlandı", "g1", 2).ilgili
         assert ekle(gib, "Vergi Usul Kanunu Genel Tebliği (Sıra No: 597) Resmi Gazete’de Yayımlandı", "g2", 9).ilgili
     assert tekrar.sade_baslik("Tebliğ (No: 2026/31)") == tekrar.sade_baslik("TEBLİĞ (TEBLİĞ NO: 2026/31)")

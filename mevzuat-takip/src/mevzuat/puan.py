@@ -185,6 +185,9 @@ def _yogunluk_puani(g: _Gecisler, belge: Belge, oran: float, toplam_madde: int) 
     return min(TEK_MADDE_YOGUNLUK_EN_FAZLA if tek_madde else YOGUNLUK_EN_FAZLA, puan)
 
 
+YAN_KONU_EN_AZ_YOGUNLUK = 9.0
+
+
 def puanla_hazir(belge: Belge, konu: Konu, esik: float = ESIK, agirlik: dict[str, float] | None = None) -> Puan:
     """agirlik: kelime → belge sıklığı ağırlığı (kelime_agirligi); verilmezse her kelime 1."""
     agirlik = agirlik or {}
@@ -209,7 +212,9 @@ def puanla_hazir(belge: Belge, konu: Konu, esik: float = ESIK, agirlik: dict[str
     if genel_dislama(belge.baslik):
         ceza = max(ceza, 10_000.0)
     puan = round(baslik_puani + yogunluk_puani + yayilma_puani + bonus - ceza, 2)
-    return Puan(konu.ad, puan, puan >= esik, kanitlar, {
+    # Konu ne başlıkta ne amaçta geçiyorsa metinde yoğun geçmeli, uzun metne dağılmış birkaç söz yetmez.
+    yan_konu = not baslik_puani and not bonus and yogunluk_puani < YAN_KONU_EN_AZ_YOGUNLUK
+    return Puan(konu.ad, puan, puan >= esik and not yan_konu, kanitlar, {
         "baslik": baslik_puani, "yogunluk": round(yogunluk_puani, 2), "yayilma": round(yayilma_puani, 2), "amac": bonus,
         "ceza": ceza, "gecis": round(g.agirlikli, 1), "madde": len(g.maddeler), "oran": round(oran, 2),
         "kelime": belge.kelime_sayisi})

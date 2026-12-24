@@ -62,6 +62,7 @@ kelimeler = [
     "tüketicinin korunması", "tüketici", "fiyat etiket", "mesafeli sözleşme",
     "türk ticaret kanunu", "ticaret sicil", "ölçüler ve ayar", "ayar damga",
 ]
+dislanan = ["ithalatta haksız rekabet", "ithalatta korunma", "ithalatında korunma", "ihracat listesi"]
 
 [[konu]]
 ad = "Döviz ve kambiyo"
@@ -97,7 +98,7 @@ kelimeler = [
 ]
 # Meslek odalarının ücret tarifeleri (avukatlık, arabuluculuk, SMMM) asgari ücret değil.
 haric = ["asgari ücret tarifesi", "asgari ücret tarifesinde", "asgari ücret tarifesinin", "denetim ve asgari ücret"]
-dislanan = ["üniversitesi", "uygulama ve araştırma merkezi", "personeli görevde yükselme", "uzmanlığı yönetmeliği"]
+dislanan = ["üniversitesi", "uygulama ve araştırma merkezi", "personeli görevde yükselme", "uzmanlığı yönetmeliği", "sağlık uygulama tebliği"]
 
 [[konu]]
 ad = "Kişisel veriler"

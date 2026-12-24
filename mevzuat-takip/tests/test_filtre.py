@@ -101,3 +101,24 @@ def test_tcmb_ic_yonetmelikleri_dovize_dusmez(konular):
 def test_arac_kiralama_yonetmeligi(konular):
     e = eslesmeler("Motorlu Kara Taşıtlarının Kiralanması Hakkında Yönetmelik", konular)
     assert is_kollari(e, konular) == ["Oto kiralama"]
+
+
+def test_24_aralik_listesindeki_yanlislar_gelmez(konular):
+    """Kullanıcının çıkarttığı başlıklar (24.12.2026), benzer ama ilgili olanlar gelmeye devam eder."""
+    for baslik in [
+        "İthalatta Haksız Rekabetin Önlenmesine İlişkin Tebliğ (No: 2026/31)",
+        "Doğal Çiçek Soğanlarının 2027 Yılı İhracat Listesi Hakkında Tebliğ (No: 2026/32)",
+        "Sosyal Güvenlik Kurumu Sağlık Uygulama Tebliğinde Değişiklik Yapılmasına Dair Tebliğ",
+        "Gümrük Müdürlüğüne Yapılan Atama Hakkında Karar (Karar: 2026/436)",
+    ]:
+        assert eslesmeler(baslik, konular) == {}, baslik
+    assert eslesmeler("Ticaret Bakanlığı Gümrük Personeli Atama ve Yer Değiştirme Yönetmeliği", konular)
+    assert eslesmeler("İhracat Bedellerinin Kabulüne İlişkin Tebliğ", konular)
+
+
+def test_renk_adi_ve_metne_dagilmis_tek_tuk_soz_konu_sayilmaz():
+    from mevzuat import puan
+    konu = Konu("K", kelimeler=("altın", "gümüş"))
+    kiyafet = "MADDE 1- " + "Düğmeler altın sarısı, yıldızlar gümüş renkli olur. " * 20
+    assert not puan.puanla("Kıyafet Yönetmeliği", kiyafet, konu).ilgili
+    assert puan.puanla("Kıyafet Yönetmeliği", kiyafet.replace(" sarısı", "").replace(" renkli", ""), konu).ilgili

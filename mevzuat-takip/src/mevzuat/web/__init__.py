@@ -953,7 +953,7 @@ def uygulama_olustur(
     # Girilen adresten kaynak tipini bulur.
     @api.post("/kaynaklar/bul")
     def kaynak_bul(request: Request, istek: AdresIstegi):
-        """Adresten kaynak tipini ve ayarlarını bulur, sırayla WordPress, RSS ve düz HTML denenir. Hiçbir şey kaydetmez."""
+        """Adresten kaynak tipini ve ayarlarını bulur, sırayla WordPress, RSS, düz HTML ve tarayıcı denenir. Hiçbir şey kaydetmez."""
         with Oturum() as db:
             ayar_yetkisi(request, db)
         try:

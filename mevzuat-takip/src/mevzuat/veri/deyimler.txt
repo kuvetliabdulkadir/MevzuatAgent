@@ -11,3 +11,7 @@
 # gelmeyen "altına dayalı borçlanma senedi" gibi gerçek altın anlamı maskelenmez.
 \baltın(?:a|da|dan)\s+(?:al|alın|düş|gir|yaz|koy|kon|çek|tut|sok|in|bulun|ol|kal|satış|satılam)\w*
 \b(?:yaş|sınır|seviye|eşik|limit|oran|değer|tutar|hüküm|imza|tehlike|tehdit)\w*\s+altın(?:a|da|dan)\b
+# Renk, süs ve üniforma tarifindeki "altın" ile "gümüş" (altın sarısı düğme, gümüş renkli yıldız), beden tarifindeki "koltuk altı"
+\b(?:altın|gümüş)\s+(?:sarısı|reng|renk|yaldız|sırma|sim|işlemeli|yıldız|düğme|kordon|şerit)\w*
+\bgümüşi\b
+\bkoltuk alt\w+

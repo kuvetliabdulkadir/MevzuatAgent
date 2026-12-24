@@ -64,6 +64,19 @@ _ORTUSME = Alan("ortusme_gun", "Örtüşme (gün)", "sayi",
                 "Her taramada son taramadan bu kadar gün geriye de bakılır (geç yayımlananlar kaçmasın).",
                 varsayilan=1)
 
+# Duyuru listesi sayfası okuyan tiplerin (html, tarayici) ortak alanları.
+_LISTE_ALANLARI = (
+    Alan("liste_url", "Liste sayfası adresi", "url", "Duyuruların listelendiği sayfa.", zorunlu=True),
+    Alan("oge", "Öğe seçicisi", "metin", "Listedeki her duyurunun kutusu (ör. ul.duyurular li).", zorunlu=True),
+    Alan("baslik", "Başlık seçicisi", "metin", "Öğe içinde; metni başlık, linki duyuru adresi (ör. a).",
+         zorunlu=True),
+    Alan("tarih", "Tarih seçicisi", "metin",
+         "Öğe içinde; 02.10.2026 ya da 2 Ekim 2026 (ör. span.tarih). Listede tarih yoksa boş bırakın: duyuru ilk "
+         "görüldüğü günle kaydedilir."),
+    Alan("icerik", "İçerik seçicisi", "metin",
+         "Duyuru sayfasında metnin bulunduğu alan (ör. div.icerik). Boşsa ana metin kendiliğinden bulunur."),
+)
+
 # Her kaynak tipinin paneldeki formu. Panel, formu buradaki tanıma bakarak çiziyor.
 TIP_FORMLARI: dict[str, TipFormu] = {
     "resmi_gazete": TipFormu("Resmî Gazete", "Günlük fihrist (mükerrerler dahil). Tek kaynak; eklenmez.", False),
@@ -91,15 +104,7 @@ TIP_FORMLARI: dict[str, TipFormu] = {
     "html": TipFormu(
         "Düz HTML sayfası", "Duyuru listesi sayfası; CSS seçicileriyle okunur. Önce Dene ile bulunanları kontrol edin.",
         True,
-        (Alan("liste_url", "Liste sayfası adresi", "url", "Duyuruların listelendiği sayfa.", zorunlu=True),
-         Alan("oge", "Öğe seçicisi", "metin", "Listedeki her duyurunun kutusu (ör. ul.duyurular li).", zorunlu=True),
-         Alan("baslik", "Başlık seçicisi", "metin", "Öğe içinde; metni başlık, linki duyuru adresi (ör. a).",
-              zorunlu=True),
-         Alan("tarih", "Tarih seçicisi", "metin", "Öğe içinde; 02.10.2026 ya da 2 Ekim 2026 (ör. span.tarih).",
-              zorunlu=True),
-         Alan("icerik", "İçerik seçicisi", "metin", "Duyuru sayfasında metnin bulunduğu alan (ör. div.icerik).",
-              zorunlu=True),
-         _ORTUSME),
+        (*_LISTE_ALANLARI, _ORTUSME),
     ),
     "rss": TipFormu(
         "RSS/Atom akışı", "Sitenin duyuru akışı. Site tasarımı değişse de bozulmaz; varsa HTML'e tercih edilir.", True,
@@ -109,8 +114,12 @@ TIP_FORMLARI: dict[str, TipFormu] = {
          _ORTUSME),
     ),
     "tarayici": TipFormu(
-        "Tarayıcı (Playwright)", "JavaScript'le oluşan siteler için yedek; sunucuya Chromium kurulmasını gerektirir. "
-        "Panelden eklenmez.", False,
+        "Tarayıcıyla açılan sayfa", "Duyuruları JavaScript ile yüklenen siteler; sayfa sunucudaki tarayıcıda (Chromium) "
+        "açılıp okunur. Yavaştır, düz HTML okunabiliyorsa o seçilir.", True,
+        (*_LISTE_ALANLARI,
+         Alan("tikla", "Basılacak düğme", "metin",
+              "Duyurular ancak bir düğmeye ya da sekmeye basınca geliyorsa üstünde yazan (ör. Duyurular)."),
+         _ORTUSME),
     ),
 }
 # Yeni bir kaynak tipi yazılıp buraya form eklenmeyi unutulursa program açılırken hata versin.
@@ -273,7 +282,7 @@ def kaynak_ekle(session: Session, tip: str, form: KaynakFormu, kullanici_id: int
     """Yeni kaynak (commit etmez). Kod adı görünen addan üretilir."""
     if tip not in TIP_FORMLARI:
         raise ValueError(f"Bilinmeyen kaynak tipi: {tip}")
-    # Resmî Gazete, GİB, tarayıcı tipleri panelden eklenemez.
+    # Resmî Gazete, GİB, mevzuat.gov.tr tipleri panelden eklenemez.
     if not TIP_FORMLARI[tip].eklenebilir:
         raise ValueError(f"'{TIP_FORMLARI[tip].etiket}' tipinde panelden yeni kaynak eklenemez.")
     # Kod adını üret, formu doğrula.

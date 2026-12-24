@@ -170,7 +170,7 @@ BELGE: dict[tuple[str, str], tuple[str, str, str, dict]] = {
                                  "adresleri reddedilir.", AYAR, {**H401, **H403, **H400("İç ağ / özel adrese bağlantı engellendi (ic.firma.local → 10.0.0.5).")}),
     ("POST", "/panel/api/kaynaklar/dene"): ("Kaynağı kaydetmeden dene", "Son 7 günde bulunacak duyuruları ve konulara uyanları gösterir, "
                                       "hiçbir şey kaydetmez.", AYAR, {**H401, **H403, **H400("deneme: listede hiç duyuru okunamadı; seçicileri kontrol edin")}),
-    ("POST", "/panel/api/kaynaklar/bul"): ("Adresten kaynak bul", "Bir sitenin adresinden uygun okuma yolunu (WordPress, RSS, HTML listesi) "
+    ("POST", "/panel/api/kaynaklar/bul"): ("Adresten kaynak bul", "Bir sitenin adresinden uygun okuma yolunu (WordPress, RSS, HTML listesi, tarayıcı) "
                                      "kendisi bulur, kaydetmez.", AYAR, {**H401, **H403}),
     ("PUT", "/panel/api/kaynaklar/{ad}"): ("Kaynağı düzenle", "`surum` zorunlu.", AYAR, {**H401, **H403, **H404, **H409}),
     ("POST", "/panel/api/kaynaklar/{ad}/kaldir"): ("Kaynağı kaldır", "Kaynak taranmaz, silinmez, geri getirilebilir.", AYAR,

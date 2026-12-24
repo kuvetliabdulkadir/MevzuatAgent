@@ -28,7 +28,7 @@ import httpx
 # html_coz, indirilen baytları doğru harf kodlamasıyla (utf-8 / cp1254) yazıya çevirir. Türkçe harfler bozulmasın diye.
 from mevzuat.icerik import html_coz
 # ListeKaynagi, listeyi okuma, tarih bulma, tarama işinin ortak hali. Biz sadece "sayfayı nasıl indireceğiz" kısmını yazıyoruz.
-from mevzuat.sources.liste import ListeKaynagi
+from mevzuat.sources.liste import BelgeCikti, ListeKaynagi
 
 
 # Güvenli indirmede en fazla kaç yönlendirme takip edilir.
@@ -59,6 +59,9 @@ def _guvenli_indir(client: httpx.Client, url: str, semalar: tuple[str, ...]) -> 
         response = client.get(url, follow_redirects=False)
         if not response.is_redirect:
             response.raise_for_status()
+            tur = response.headers.get("content-type", "")
+            if "pdf" in tur.lower() or response.content[:5] == b"%PDF-":
+                raise BelgeCikti(response.content, tur)
             return html_coz(response.content, response.charset_encoding)
         url = guvenli_url(urljoin(url, response.headers["location"]), semalar=semalar)
     raise ValueError(f"Çok fazla yönlendirme: {url}")

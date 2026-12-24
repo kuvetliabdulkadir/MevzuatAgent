@@ -8,9 +8,7 @@
 #   uygulama  : çalışan imaj (root olmayan kullanıcı); docker compose bunu kullanır
 #
 # Arayüz (React) burada DERLENMEZ: frontend/dist depoda hazır gelir (imajda Node yok).
-# Playwright ve Chromium KURULMAZ: tarayıcılı kaynak tipi (tarayici) şu an kullanılmıyor (isteğe bağlı ek).
-#   Kullanılırsa: iki `uv sync` satırına `--extra tarayici` eklenir ve ardından
-#   RUN playwright install --with-deps chromium   (imaj ~400 MB büyür).
+# Chromium imajdadır: duyuruları JavaScript ile yüklenen siteler onunla okunur (sources/tarayici.py, ~400 MB).
 # uv'nin indirme önbelleği derleme sırasında geçici bağlanır (--mount=type=cache): imaja girmez (~290 MB tasarruf),
 #   ama sonraki derlemelerde paketler yeniden indirilmez.
 
@@ -42,13 +40,18 @@ WORKDIR /app
 
 # Önce sadece bağımlılık listesi: kod değişince bu katman önbellekten gelir, paketler yeniden kurulmaz.
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project --extra tarayici
+
+# Playwright'ın sürümüne uyan arayüzsüz Chromium. Root olmayan kullanıcı da okuyabilsin diye ortak klasörde.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN /app/.venv/bin/playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY alembic.ini ./
 COPY src ./src
 COPY config ./config
 COPY frontend/dist ./frontend/dist
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra tarayici
 
 ENV PATH="/app/.venv/bin:$PATH"
 
@@ -57,7 +60,7 @@ FROM taban AS test
 COPY tests ./tests
 # Arayüz eskime testi kaynak dosyalarla dist'i karşılaştırır: frontend kaynağı da gerekir (.dockerignore node_modules'u dışlar).
 COPY frontend ./frontend
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --extra tarayici
 RUN python -m pytest -q
 
 
