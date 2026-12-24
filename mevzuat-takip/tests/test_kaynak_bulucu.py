@@ -373,3 +373,26 @@ def test_tarihi_baglantinin_icinde_olan_liste():
     liste = "".join(f"<a href='{y}'>{t} {b}</a>" for y, b, t, _ in DUYURULAR)
     ogeler = liste_bul(_sayfa(f"<div class='kutu'>{liste}</div>")[2], f"{SITE}/duyurular")["ogeler"]
     assert len(ogeler) == len(DUYURULAR) and ogeler[0].tarih == date(2026, 10, 2)
+
+
+def test_menu_aday_olarak_gosterilmez():
+    menu = "".join(f"<li><a href='/m/{i}'>{ad}</a></li>" for i, ad in enumerate(
+        ("Görevimiz", "Organizasyon", "Kurul Üyeleri", "Kurumsal Yönetim Rehberi", "Bilgi Edinme Başvurusu", "Bağlı Kuruluşlarımız", "Tarihçe", "Yayınlar")))
+    client, _ = _site({"/duyurular": _sayfa(f"<ul class='alt'>{menu}</ul>")})
+    assert bul(f"{SITE}/duyurular", client)["adaylar"] == []
+
+
+def test_gecici_ad_cozme_hatasi_bir_kez_daha_denenir(monkeypatch):
+    import socket
+
+    from mevzuat import http
+    cevaplar = [socket.gaierror(socket.EAI_AGAIN, "gecici"), [(2, 1, 6, "", ("93.184.216.34", 0))]]
+
+    def coz(*a, **k):
+        c = cevaplar.pop(0)
+        if isinstance(c, Exception):
+            raise c
+        return c
+    monkeypatch.setattr(http.socket, "getaddrinfo", coz)
+    monkeypatch.setattr(http.time, "sleep", lambda s: None)
+    assert http.dns_coz("www.ornek.gov.tr") == ["93.184.216.34"]

@@ -721,6 +721,8 @@ def aday_listeler(html: str, url: str) -> list[dict]:
             continue
         if len(ogeler) >= EN_AZ_OGE:
             ortalama = sum(len(o.baslik) for o in ogeler) / len(ogeler)
+            if ortalama < 20:  # "Görevimiz", "Organizasyon" gibi menü
+                continue
             adaylar.append((min(ortalama, 100) * min(len(ogeler), 10), oge, baslik, ogeler))
     adaylar.sort(key=lambda a: -a[0])
     return [{"ayarlar": {"liste_url": url, "oge": oge, "baslik": baslik},

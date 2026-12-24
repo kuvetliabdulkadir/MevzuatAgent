@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from mevzuat import pipeline
 from mevzuat.db import Calisma, Kayit, KaynakDurumu, KaynakTanimi, KonuTanimi
 from mevzuat.filtre import Konu, is_kollari
-from mevzuat.http import ip_disa_acik_mi, make_client
+from mevzuat.http import adres_bilgisi, ip_disa_acik_mi, make_client
 from mevzuat.sources import TIPLER, kaynak_olustur
 from mevzuat.sources.gib import TURLER as GIB_TURLERI
 from mevzuat.sources.mevzuat_gov import TURLER as MEVZUAT_GOV_TURLERI
@@ -146,7 +146,7 @@ Cozumleyici = Callable[[str], list[str]]
 # Gerçek DNS sorgusu.
 def _dns(host: str) -> list[str]:
     try:
-        return sorted({b[4][0] for b in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+        return sorted({b[4][0] for b in adres_bilgisi(host, 443)})
     except socket.gaierror as e:
         raise ValueError(f"Adres çözümlenemedi: {host}") from e
 

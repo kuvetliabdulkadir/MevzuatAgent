@@ -107,9 +107,20 @@ Cozumleyici = Callable[[str], list[str]]
 
 
 # Gerçek DNS sorgusu, alan adının bütün IP adreslerini sıralı ve tekrarsız verir.
+def adres_bilgisi(host: str, port: int | None = None) -> list:
+    """getaddrinfo; ad sunucusu o an yanıt vermediyse (geçici hata) bir kez daha dener."""
+    try:
+        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        if e.errno != socket.EAI_AGAIN:
+            raise
+        time.sleep(1)
+        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+
 def dns_coz(host: str) -> list[str]:
     try:
-        return sorted({b[4][0] for b in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
+        return sorted({b[4][0] for b in adres_bilgisi(host)})
     except socket.gaierror as e:
         raise CozumlenemeyenAdres(f"Adres çözümlenemedi: {host}") from e
 
