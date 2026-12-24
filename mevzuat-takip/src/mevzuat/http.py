@@ -13,6 +13,9 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import httpx
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
+from cryptography.x509.oid import AuthorityInformationAccessOID
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +33,9 @@ RETRY_AFTER_SINIRI = 60.0  # sn, daha uzun bekleme isteyen kaynak bir sonraki ta
 # en büyük PDF'leri birkaç on MB, sınır bol tutuldu. Kötü niyetli ya da bozuk bir site sonsuz veri gönderip belleği
 # dolduramasın diye her istemcide var.
 EN_FAZLA_BAYT = 100 * 1024 * 1024
+# Eksik ara sertifika indirilirken sınırlar. Bir sertifika birkaç KB'dir, zincirde de en fazla birkaç ara halka olur.
+SERTIFIKA_EN_FAZLA_BAYT = 64 * 1024
+EN_FAZLA_ARA_SERTIFIKA = 3
 
 
 # Hata zincirinde sertifika hatası varsa tekrar denemenin anlamı yok.
@@ -158,6 +164,100 @@ class SsrfKoruyanTransport(httpx.BaseTransport):
         self.ic.close()
 
 
+# Sitenin kendi sertifikasını doğrulamadan okur. Bu bağlantıdan veri alınmaz, sadece sertifikaya bakılır.
+def _site_sertifikasi(ip: str, port: int, host: str, zaman_asimi: float) -> x509.Certificate:
+    baglam = ssl.create_default_context()
+    baglam.check_hostname = False
+    baglam.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((ip, port), timeout=zaman_asimi) as s, \
+            baglam.wrap_socket(s, server_hostname=host) as tls:
+        return x509.load_der_x509_certificate(tls.getpeercert(binary_form=True))
+
+
+# Ara sertifikayı, sertifika kurumunun adresinden indirir. Adresi site verdiği için SSRF koruması burada da var.
+def _sertifika_indir(url: str) -> bytes:
+    tasima = TekrarDeneyenTransport(SsrfKoruyanTransport(httpx.HTTPTransport()),
+                                    en_fazla_bayt=SERTIFIKA_EN_FAZLA_BAYT)
+    with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=10.0, transport=tasima) as istemci:
+        return istemci.get(url).raise_for_status().content
+
+
+# Gerçek HTTP bağlantısı, site ara sertifikasını göndermeyi unutmuşsa zinciri tamamlar.
+class ZincirTamamlayanTransport(httpx.BaseTransport):
+    """Bazı siteler (KVKK, TCMB) kendi sertifikasını gönderip ara sertifikayı göndermiyor. Tarayıcılar eksik halkayı
+    sertifikanın içinde yazan adresten (AIA) indirir, Python indirmez ve bağlantı "unable to get local issuer
+    certificate" ile düşer. Burada da aynısı yapılır.
+
+    Doğrulama gevşemez. İndirilen sertifika ancak imzası, zaten güvendiğimiz bir köke kadar tutuyorsa eklenir. Ardından
+    bağlantı baştan kurulur, alan adı, tarih ve zincir yine OpenSSL'de doğrulanır."""
+
+    def __init__(self, baglam: ssl.SSLContext | None = None, indir: Callable[[str], bytes] = _sertifika_indir):
+        self.baglam = baglam or httpx.create_ssl_context()
+        # Eklenen ara sertifika tek başına güven kaynağı sayılmasın, zincir mutlaka köke ulaşsın
+        # (Python 3.13'te bu bayrak varsayılan olarak açık).
+        self.baglam.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
+        self.indir = indir
+        self.ic = httpx.HTTPTransport(verify=self.baglam)
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return self.ic.handle_request(request)
+        except httpx.ConnectError as e:
+            if "unable to get local issuer certificate" not in str(e):
+                raise
+            try:
+                self._zinciri_tamamla(request)
+            except Exception as neden:  # tamamlanamadıysa asıl hata bildirilir
+                log.warning("%s: eksik ara sertifika tamamlanamadı: %r",
+                            request.extensions.get("sni_hostname", request.url.host), neden)
+                raise e from None
+        # El sıkışma bitmeden düştüğü için istek siteye hiç gitmedi, yeniden göndermek güvenli.
+        return self.ic.handle_request(request)
+
+    # Sitenin sertifikasından başlayıp güvenilen bir köke ulaşana kadar üst sertifikaları indirir.
+    def _zinciri_tamamla(self, request: httpx.Request) -> None:
+        host = request.extensions.get("sni_hostname", request.url.host)
+        zaman_asimi = (request.extensions.get("timeout") or {}).get("connect") or 10.0
+        sertifika = _site_sertifikasi(request.url.host, request.url.port or 443, host, zaman_asimi)
+        kokler = []
+        for der in self.baglam.get_ca_certs(binary_form=True):
+            try:
+                kokler.append(x509.load_der_x509_certificate(der))
+            except ValueError:  # kurala uymayan eski bir kök, diğerlerini engellemesin
+                continue
+        aralar: list[x509.Certificate] = []
+        for _ in range(EN_FAZLA_ARA_SERTIFIKA):
+            ust = self._ust_sertifika(sertifika)
+            # İmza tutmuyorsa hata fırlatır.
+            sertifika.verify_directly_issued_by(ust)
+            aralar.append(ust)
+            kok = next((k for k in kokler if k.subject == ust.issuer), None)
+            if kok is not None:
+                ust.verify_directly_issued_by(kok)
+                self.baglam.load_verify_locations(cadata=b"".join(a.public_bytes(Encoding.DER) for a in aralar))
+                log.info("%s: site ara sertifikasını göndermiyor, zincir tamamlandı", host)
+                return
+            sertifika = ust
+        raise ValueError("zincir güvenilen bir köke ulaşmıyor")
+
+    # Sertifikayı imzalayanın sertifikasını, içinde yazan adresten alır.
+    def _ust_sertifika(self, sertifika: x509.Certificate) -> x509.Certificate:
+        bilgi = sertifika.extensions.get_extension_for_class(x509.AuthorityInformationAccess).value
+        # Sadece http. İmza ayrıca doğrulandığı için yeterli, https olsa aynı sorun burada da çıkabilirdi.
+        url = next((b.access_location.value for b in bilgi
+                    if b.access_method == AuthorityInformationAccessOID.CA_ISSUERS
+                    and str(b.access_location.value).startswith("http://")), None)
+        if url is None:
+            raise ValueError("sertifikada üst sertifikanın adresi yok")
+        veri = self.indir(url)
+        if veri.lstrip().startswith(b"-----BEGIN"):
+            return x509.load_pem_x509_certificate(veri)
+        return x509.load_der_x509_certificate(veri)
+
+    def close(self) -> None:
+        self.ic.close()
+
+
 # Geçici hatalarda isteği tekrar deneyen katman.
 class TekrarDeneyenTransport(httpx.BaseTransport):
     """Geçici hatada isteği `tekrar` kez daha dener, yani toplam tekrar+1 istek atılır. Aralarda 2, 4 ve 8 saniye beklenir,
@@ -281,8 +381,8 @@ def make_client(
     # ana sayfaya yönlendiriyor, takip edersek yanlış günün verisini parse ederiz.
     # Gerçek ağ çıkışında (transport verilmedi) SSRF koruması, her bağlantı doğrulanmış genel IP'ye sabitlenir.
     # Testler kendi transport'unu (MockTransport) verir, orada gerçek bağlantı yok, sabitleme atlanır.
-    # Katmanlar içten dışa doğru gerçek HTTP, SSRF koruması ve tekrar deneme.
-    ic = transport or SsrfKoruyanTransport(httpx.HTTPTransport())
+    # Katmanlar içten dışa doğru gerçek HTTP (eksik sertifika zincirini tamamlar), SSRF koruması ve tekrar deneme.
+    ic = transport or SsrfKoruyanTransport(ZincirTamamlayanTransport())
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},
         # 30 saniyede cevap gelmezse vazgeç.

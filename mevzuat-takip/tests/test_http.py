@@ -132,6 +132,118 @@ def test_sertifika_hatasi_tekrar_denenmez():
     assert len(istekler) == 1 and beklemeler == []
 
 
+# --- Eksik ara sertifika (KVKK ve TCMB'de görüldü) ---
+
+def _sertifika(ad, imzalayan=None, ca=True, aia=None):
+    """(sertifika, anahtar) üretir; imzalayan verilmezse kendinden imzalı."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import AuthorityInformationAccessOID, NameOID
+
+    anahtar = ec.generate_private_key(ec.SECP256R1())
+    isim = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ad)])
+    ust, ust_anahtar = imzalayan or (None, anahtar)
+    simdi = datetime.now(UTC)
+    b = (x509.CertificateBuilder().subject_name(isim).issuer_name(ust.subject if ust else isim)
+         .public_key(anahtar.public_key()).serial_number(x509.random_serial_number())
+         .not_valid_before(simdi - timedelta(days=1)).not_valid_after(simdi + timedelta(days=1))
+         .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+         .add_extension(x509.SubjectKeyIdentifier.from_public_key(anahtar.public_key()), critical=False)
+         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ust_anahtar.public_key()), critical=False))
+    if not ca:
+        b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(ad)]), critical=False)
+    if aia:
+        b = b.add_extension(x509.AuthorityInformationAccess([x509.AccessDescription(
+            AuthorityInformationAccessOID.CA_ISSUERS, x509.UniformResourceIdentifier(aia))]), critical=False)
+    return b.sign(ust_anahtar, hashes.SHA256()), anahtar
+
+
+def _eksik_zincirli_istek(tmp_path, guvenilen, yaprak, ara, host="site.test"):
+    """Sadece kendi sertifikasını gönderen yerel bir HTTPS sunucusuna istek atar; (cevap, indirilen adresler)."""
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from cryptography.hazmat.primitives import serialization as ser
+
+    from mevzuat.http import ZincirTamamlayanTransport
+
+    class Sayfa(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"tamam")
+
+        def log_message(self, *a):
+            pass
+
+    class Sunucu(HTTPServer):
+        def handle_error(self, *a):  # reddedilen el sıkışma test çıktısını kirletmesin
+            pass
+
+    dosya = tmp_path / "site.pem"
+    dosya.write_bytes(yaprak[0].public_bytes(ser.Encoding.PEM) + yaprak[1].private_bytes(
+        ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+    sunucu_baglami = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sunucu_baglami.load_cert_chain(dosya)
+    sunucu = Sunucu(("127.0.0.1", 0), Sayfa)
+    sunucu.socket = sunucu_baglami.wrap_socket(sunucu.socket, server_side=True)
+    threading.Thread(target=sunucu.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+
+    baglam = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    baglam.load_verify_locations(cadata=guvenilen[0].public_bytes(ser.Encoding.DER))
+    indirilen = []
+
+    def indir(url):
+        indirilen.append(url)
+        return ara[0].public_bytes(ser.Encoding.DER)
+
+    try:
+        with httpx.Client(transport=ZincirTamamlayanTransport(baglam, indir), timeout=5) as c:
+            istek = [c.get(f"https://127.0.0.1:{sunucu.server_port}/", extensions={"sni_hostname": host},
+                           headers={"Connection": "close"}) for _ in range(2)]
+        return istek[-1], indirilen
+    finally:
+        sunucu.shutdown()
+        sunucu.server_close()
+
+
+ARA_ADRESI = "http://kurum.test/ara.crt"
+
+
+def test_eksik_ara_sertifika_tamamlanir(tmp_path):
+    kok = _sertifika("Kök")
+    ara = _sertifika("Ara", kok)
+    cevap, indirilen = _eksik_zincirli_istek(tmp_path, kok, _sertifika("site.test", ara, ca=False, aia=ARA_ADRESI), ara)
+    assert cevap.text == "tamam"
+    assert indirilen == [ARA_ADRESI]  # ikinci istekte yeniden indirilmez
+
+
+def test_guvenilmeyen_kokten_gelen_zincir_kabul_edilmez(tmp_path):
+    """Saldırgan kendi kökünü ve ara sertifikasını sunsa da bağlantı kurulmaz."""
+    sahte_kok = _sertifika("Kök")  # adı güvenilen kökle aynı, anahtarı farklı
+    ara = _sertifika("Ara", sahte_kok)
+    yaprak = _sertifika("site.test", ara, ca=False, aia=ARA_ADRESI)
+    with pytest.raises(httpx.ConnectError, match="unable to get local issuer"):
+        _eksik_zincirli_istek(tmp_path, _sertifika("Kök"), yaprak, ara)
+    # Kendinden imzalı "ara" sertifika da güven kaynağına dönüşmez.
+    yaprak = _sertifika("site.test", sahte_kok, ca=False, aia=ARA_ADRESI)
+    with pytest.raises(httpx.ConnectError, match="unable to get local issuer"):
+        _eksik_zincirli_istek(tmp_path, _sertifika("Başka kök"), yaprak, sahte_kok)
+
+
+def test_zincir_tamamlansa_da_alan_adi_dogrulanir(tmp_path):
+    kok = _sertifika("Kök")
+    ara = _sertifika("Ara", kok)
+    yaprak = _sertifika("baska.test", ara, ca=False, aia=ARA_ADRESI)
+    with pytest.raises(httpx.ConnectError, match="[Hh]ostname mismatch"):
+        _eksik_zincirli_istek(tmp_path, kok, yaprak, ara)
+
+
 # --- SSRF koruması: DNS rebinding'e karşı IP sabitleme ---
 
 from mevzuat.http import GuvensizAdres, SsrfKoruyanTransport, ip_disa_acik_mi  # noqa: E402
