@@ -292,7 +292,7 @@ def _liste_bul(html: str, url: str, tarih_baslikta: bool) -> dict:
         if d.tag in ("-text", "a"):  # başlık linkindeki tarih ("… 01.10.2026 tarihli …") liste tarihi değildir
             continue
         metin = _metin(d)
-        if 6 <= len(metin) <= (250 if tarih_baslikta else 40) and tarih_oku(metin):
+        if 5 <= len(metin) <= (250 if tarih_baslikta else 40) and tarih_oku(metin):
             tarihler.append(d)
     idler = {d.mem_id for d in tarihler}
     # En içteki tarih düğümleri (üstleri de aynı tarihi içeriyor ama daha genel).

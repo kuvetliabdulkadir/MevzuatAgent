@@ -475,15 +475,15 @@ class Zamanlayici:
             return
         self.filtre_kontrol = simdi
         try:
-            from mevzuat import arama, gorunum_onarimi
+            from mevzuat import arama, gorunum_onarimi, yarim_okuma
             from mevzuat.db import ArsivMevzuat
             from mevzuat.tanimlar import konulari_oku
             if not session.scalar(select(func.count()).select_from(ArsivMevzuat).where(ArsivMevzuat.surum_sayisi > 0)):
                 return
             if (arama.filtre_guncel_mi(session, konulari_oku(session)) and not arama.dizin_eksik_mi(session)
-                    and not gorunum_onarimi.gerekli_mi(session)):
+                    and not gorunum_onarimi.gerekli_mi(session) and not yarim_okuma.gerekli_mi(session)):
                 return
-            log.info("Konular değişti, arama dizini eksik ya da görünüm onarımı gerekli: arşiv işi başlatılıyor")
+            log.info("Konular değişti, arama dizini eksik, görünüm onarımı ya da yarım okuma var: arşiv işi başlatılıyor")
             self.filtre_surec = self.filtre_baslat()
         except Exception:
             log.exception("Arşiv konu filtresi denetlenemedi")

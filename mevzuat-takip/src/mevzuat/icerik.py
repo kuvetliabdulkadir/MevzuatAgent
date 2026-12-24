@@ -8,6 +8,8 @@ saklanırken aynı sayfalar yeniden OCR'lanmaz.
 
 import re
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +21,19 @@ from mevzuat import html_okuma
 # baştadır; 200+ sayfalık eklerin (SGK Sağlık Uygulama Tebliği, 02.10.2026, 219 taranmış sayfa) tamamını okumak sabah
 # raporunu dakikalarca geciktirir ve filtre/özet için gerekmez. Arşivde sınır yoktur.
 OCR_SAYFA_SINIRI = 30
+# sinirsiz_ocr() bloğunda sınır kalkar (yarim_okuma.py, tarama dışındaki arka plan işi).
+_ocr_siniri: ContextVar[int | None] = ContextVar("ocr_siniri", default=OCR_SAYFA_SINIRI)
+
+
+@contextmanager
+def sinirsiz_ocr():
+    """Bu blokta kaynakların okuduğu PDF'lerin bütün taranmış sayfaları okunur."""
+    onceki = _ocr_siniri.set(None)
+    try:
+        yield
+    finally:
+        _ocr_siniri.reset(onceki)
+
 
 # HTML'in başındaki <meta charset="windows-1254"> gibi satırdan harf kodlamasını yakalayan kalıp.
 META_CHARSET = re.compile(rb"""charset\s*=\s*["']?([\w-]+)""", re.IGNORECASE)
@@ -155,5 +170,5 @@ def pdf_metni(veri: bytes, en_fazla_ocr: int | None = OCR_SAYFA_SINIRI) -> Iceri
 def belge_icerigi(veri: bytes, content_type: str, header_charset: str | None = None) -> Icerik:
     # Sunucu "pdf" dediyse ya da dosya "%PDF-" ile başlıyorsa PDF'tir.
     if "pdf" in content_type.lower() or veri[:5] == b"%PDF-":
-        return pdf_metni(veri)
+        return pdf_metni(veri, _ocr_siniri.get())
     return Icerik(html_metni(html_coz(veri, header_charset)), belge=veri, belge_turu="html", charset=header_charset)

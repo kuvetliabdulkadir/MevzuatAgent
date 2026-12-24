@@ -75,8 +75,9 @@ ALANLAR: tuple[Alan, ...] = (
     Alan("api_imza", "MEVZUAT_API_IMZA", "evet_hayir", "Güvenlik", "API istekleri imzalı olmalı",
          "Açıksa dış sistemler her isteği API anahtarıyla imzalar (HMAC), anahtarın kendisi gönderilmez ve kopyalanan "
          "istek reddedilir. Kapatmak sadece deneme içindir, o zaman anahtar Authorization: Bearer ile gönderilir.", True),
-    Alan("saklama_gun", "MEVZUAT_SAKLAMA_GUN", "sayi", "Saklama", "Rapor ve denetim saklama süresi (gün)",
-         "Bitmiş raporlar ve denetim kaydı bu kadar gün sonra silinir. 0 ise silinmez.", 30, 0, 3650),
+    Alan("saklama_gun", "MEVZUAT_SAKLAMA_GUN", "sayi", "Saklama", "Reddedilmiş rapor saklama süresi (gün)",
+         "Reddedilmiş raporlar bu kadar gün sonra silinir. 0 ise silinmez. Diğer raporlar ve denetim kaydı hiç silinmez.",
+         0, 0, 3650),
     Alan("pasif_silme_gun", "MEVZUAT_PASIF_SILME_GUN", "sayi", "Saklama", "Pasif hesap silme süresi (gün)",
          "Bu kadar gün pasif kalan hesabın kişisel bilgileri silinir. 0 ise silinmez.", 30, 0, 3650),
 )

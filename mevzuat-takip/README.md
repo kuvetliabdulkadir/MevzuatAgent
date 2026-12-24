@@ -140,8 +140,8 @@ yeniden başlatma gerekmez. Panelde girilen değer `.env`'in önüne geçer. Mai
 - Panelden kaynak eklerken SSRF koruması: sadece https, iç ağ adresi yasak, IP sabitleme, indirme boyutu sınırı.
 - Mail ve panel çıktılarında kaçış (XSS). Panel sadece 127.0.0.1'de, dışarıya HTTPS'li ters vekil ile açılır.
 - Pasif kalan hesabın kişisel bilgileri belli gün sonra silinir (`MEVZUAT_PASIF_SILME_GUN`, varsayılan 30).
-- Gönderilmiş ya da reddedilmiş raporlar ve denetim kaydı belli gün sonra silinir (`MEVZUAT_SAKLAMA_GUN`, varsayılan 30).
-  Onay bekleyen raporlara dokunulmaz.
+- Raporlar ve denetim kaydı silinmez. İstenirse reddedilmiş raporlar belli gün sonra silinir (`MEVZUAT_SAKLAMA_GUN`,
+  varsayılan 0: silinmez).
 - Sırlar `.env`'de, depoda sadece `.env.example`.
 
 ## Kurulum (Docker)

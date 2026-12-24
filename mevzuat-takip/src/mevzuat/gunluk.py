@@ -48,7 +48,7 @@ class Ayarlar:
     onay_gecikme_uyarisi: timedelta = timedelta(days=3)  # bundan uzun bekleyen rapor yöneticiye bildirilir
     panel_adresi: str | None = None  # onay maillerindeki "panele git" linki için (MEVZUAT_PANEL_ADRESI)
     pasif_silme_gun: int = 30  # bu kadar gün pasif kalan hesap silinir, 0 ise silinmez (MEVZUAT_PASIF_SILME_GUN)
-    saklama_gun: int = 30  # bitmiş raporlar ve denetim kaydı bu kadar gün sonra silinir, 0 ise silinmez (MEVZUAT_SAKLAMA_GUN)
+    saklama_gun: int = 0  # reddedilmiş raporlar bu kadar gün sonra silinir, 0 ise silinmez (MEVZUAT_SAKLAMA_GUN)
 
 
 # Günlük işin sonucu, hangi çalışma, hangi rapor, hangi sorunlar, hangi mailler gitti.
@@ -238,10 +238,10 @@ def calistir(
         log.exception("Pasif hesaplar silinemedi")
         sonuc.sorunlar.append(f"Pasif hesaplar silinemedi: {e!r}")
 
-    # Süresi dolan raporları ve denetim kayıtlarını sil.
+    # Süresi dolan reddedilmiş raporları sil (süre verilmişse).
     try:
         silinen = saklama.eskileri_sil(session, ayarlar.saklama_gun, simdi)
-        if silinen.rapor or silinen.denetim:
+        if silinen.rapor:
             log.info("Eski kayıtlar silindi: %s", silinen)
     except Exception as e:
         session.rollback()

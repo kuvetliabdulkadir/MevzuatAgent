@@ -1,11 +1,11 @@
 from datetime import date, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session
 
 from mevzuat import saklama
-from mevzuat.db import Calisma, Denetim, Gonderim, Kayit, Rapor, TaramaIstegi, init_db
+from mevzuat.db import Calisma, Denetim, Gonderim, Kayit, KayitOkumasi, Rapor, TaramaIstegi, init_db
 
 SIMDI = datetime(2026, 11, 20, 7)
 
@@ -29,6 +29,8 @@ def _kayit(s: Session, dis_id: str, rapor: Rapor | None, ilgili: bool = True) ->
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
+    # PostgreSQL gibi: başka satırın bağlı olduğu satır silinemez.
+    event.listen(engine, "connect", lambda baglanti, _: baglanti.execute("PRAGMA foreign_keys=ON"))
     init_db(engine)
     with Session(engine) as s:
         s.add(Calisma(id=1, baslangic=datetime(2026, 10, 1, 7), durum="BASARILI", ozet={}))
@@ -36,7 +38,7 @@ def session():
         yield s
 
 
-def test_suresi_dolan_bitmis_raporlar_kalemleriyle_silinir(session):
+def test_suresi_dolan_reddedilmis_raporlar_kalemleriyle_silinir(session):
     eski = SIMDI - timedelta(days=40)
     gonderilen = _rapor(session, "GONDERILDI", eski, gonderildi=eski)
     reddedilen = _rapor(session, "REDDEDILDI", eski, karar_zamani=eski, karar_notu="ilgisiz")
@@ -46,29 +48,33 @@ def test_suresi_dolan_bitmis_raporlar_kalemleriyle_silinir(session):
     for i, r in enumerate([gonderilen, reddedilen, yeni, bekleyen, maili_bitmemis]):
         _kayit(session, f"k{i}", r)
     _kayit(session, "ilgisiz", None, ilgili=False)
+    session.flush()
+    for k in session.scalars(select(Kayit).where(Kayit.dis_id.in_(["k0", "k1"]))).all():
+        session.add(KayitOkumasi(kayit_id=k.id, okundu=eski, okuyucu_surumu=1, okuma="tamam"))
     session.add(Gonderim(rapor_id=gonderilen.id, alicilar=["a@firma.com"], kayit_idler=[], gruplar=[], durum="GONDERILDI"))
-    session.add(TaramaIstegi(istendi=eski, durum="BITTI", rapor_id=gonderilen.id))
+    session.add(TaramaIstegi(istendi=eski, durum="BITTI", rapor_id=reddedilen.id))
     session.add(Denetim(zaman=eski, islem="giris", detay={}))
     session.add(Denetim(zaman=SIMDI - timedelta(days=1), islem="giris", detay={}))
     session.commit()
 
     sonuc = saklama.eskileri_sil(session, 30, SIMDI)
 
-    assert sonuc == saklama.Silinenler(rapor=2, kayit=2, gonderim=1, denetim=1)
+    assert sonuc == saklama.Silinenler(rapor=1, kayit=1, gonderim=0)
     kalan = set(session.scalars(select(Rapor.id)))
-    assert kalan == {yeni.id, bekleyen.id, maili_bitmemis.id}
-    assert set(session.scalars(select(Kayit.dis_id))) == {"k2", "k3", "k4", "ilgisiz"}
-    assert session.scalar(select(func.count()).select_from(Gonderim)) == 0
+    assert kalan == {gonderilen.id, yeni.id, bekleyen.id, maili_bitmemis.id}
+    assert set(session.scalars(select(Kayit.dis_id))) == {"k0", "k2", "k3", "k4", "ilgisiz"}
+    assert session.scalar(select(func.count()).select_from(KayitOkumasi)) == 1
+    assert session.scalar(select(func.count()).select_from(Gonderim)) == 1
     # İstek kalır, sadece silinen rapora bağlantısı kalkar.
     assert session.scalar(select(TaramaIstegi.rapor_id)) is None
-    # Yeni denetim kaydı kalır, silme işleminin kendisi de yazılır.
+    # Denetim kaydı eskiyse de kalır, silme işleminin kendisi de yazılır.
     islemler = list(session.scalars(select(Denetim.islem).order_by(Denetim.id)))
-    assert islemler == ["giris", "eski_kayitlar_silindi"]
+    assert islemler == ["giris", "giris", "eski_kayitlar_silindi"]
 
 
 def test_sure_dolmadan_ya_da_kapaliyken_silinmez(session):
     eski = SIMDI - timedelta(days=20)
-    _rapor(session, "GONDERILDI", eski, gonderildi=eski)
+    _rapor(session, "REDDEDILDI", eski, karar_zamani=eski)
     session.add(Denetim(zaman=eski, islem="giris", detay={}))
     session.commit()
 

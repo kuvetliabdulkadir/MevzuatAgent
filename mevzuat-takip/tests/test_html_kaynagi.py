@@ -10,7 +10,7 @@ from mevzuat import kaynak_yonetimi as ky
 from mevzuat.http import make_client
 from mevzuat.sources import kaynak_olustur
 from mevzuat.sources.html import HtmlKaynagi
-from mevzuat.sources.liste import tarih_oku
+from mevzuat.sources.liste import parse_liste, tarih_oku
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LISTE = (FIXTURES / "html_liste_cp1254.html").read_bytes()
@@ -180,3 +180,25 @@ def test_ogenin_kendisi_link_baslik_icinde_duz_metin():
     assert oge.url == "https://www.rekabet.gov.tr/tr/Duyurular/yildiz-entegre"
     assert oge.tarih == date(2026, 9, 25)  # başlıktaki "6 Ekim 2026" değil, tarih hücresi
     assert oge.baslik.startswith("Soruşturmanın Sözlü")
+
+
+@pytest.mark.parametrize("metin, bugun, beklenen", [
+    ("08\n   Ara", date(2026, 12, 24), date(2026, 12, 8)),
+    ("29 Aralık", date(2027, 1, 3), date(2026, 12, 29)),  # yılbaşından sonra geçen yılın duyurusu
+    ("2 Oca", date(2026, 12, 24), date(2027, 1, 2)),  # yakın ileri tarihli etkinlik
+    ("29 Şub", date(2026, 12, 24), date(2024, 2, 29)),
+    ("31 Şub", date(2026, 12, 24), None),
+    ("Toplantı 5 Mart günü yapılacak", date(2026, 12, 24), None),
+])
+def test_yilsiz_tarih(metin, bugun, beklenen):
+    assert tarih_oku(metin, bugun=bugun) == beklenen
+
+
+def test_yilsiz_tarihli_liste_okunur():
+    """takasbank.com.tr/tr/duyurular (24.12.2026): gün ve ay ayrı kutularda, yıl yok."""
+    kutu = ('<div class="notification media"><div class="date"><div class="day">{}</div> <div class="month">{}</div></div>'
+            '<div class="text"><a href="/tr/duyurular/duyuru-detay/{}">Duyuru {}</a></div></div>')
+    html = "".join(kutu.format(g, a, i, i) for i, (g, a) in enumerate([("18", "Ara"), ("27", "Kas")]))
+    ogeler = parse_liste(html, "https://www.takasbank.com.tr/tr/duyurular", "div.notification.media", "div.text a",
+                         "div.date", bugun=date(2026, 12, 24))
+    assert [o.tarih for o in ogeler] == [date(2026, 12, 18), date(2026, 11, 27)]

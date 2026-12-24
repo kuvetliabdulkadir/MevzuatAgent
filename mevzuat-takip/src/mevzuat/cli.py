@@ -27,7 +27,7 @@ Ortam değişkenleri aşağıda.
     MEVZUAT_GIZLI_ANAHTAR    panel oturum anahtarı, en az 32 karakter
     MEVZUAT_EK_EKLE          1 ya da 0, orijinal PDF'ler eklensin mi, varsayılan 1
     MEVZUAT_PASIF_SILME_GUN  bu kadar gün pasif kalan hesap silinir, 0 ise hiç silinmez, varsayılan 30
-    MEVZUAT_SAKLAMA_GUN      bitmiş raporlar ve denetim kaydı bu kadar gün sonra silinir, 0 ise hiç silinmez, varsayılan 30
+    MEVZUAT_SAKLAMA_GUN      reddedilmiş raporlar bu kadar gün sonra silinir, 0 ise hiç silinmez, varsayılan 0
     SMTP ayarları için mevzuat/mail.py dosyasına bakın.
 """
 
@@ -554,9 +554,9 @@ def arsiv_dizin_komutu(args: argparse.Namespace) -> None:
 
 # "arsiv-filtre" komutu, konu filtresini arşivin tamamına uygular (arama.py, puan.py).
 def arsiv_filtre_komutu(args: argparse.Namespace) -> None:
-    from mevzuat import arama, gorunum_onarimi
+    from mevzuat import arama, gorunum_onarimi, yarim_okuma
     from mevzuat.arsiv import arsiv_klasoru
-    from mevzuat.tanimlar import konulari_oku
+    from mevzuat.tanimlar import kaynaklari_oku, konulari_oku
 
     engine = make_engine()
     migrate(engine)
@@ -570,6 +570,12 @@ def arsiv_filtre_komutu(args: argparse.Namespace) -> None:
             n = arama.dizini_kur(session, ilerle=lambda i, t: print(f"dizin: {i}/{t}", flush=True))
             print(f"Arama dizini kuruldu: {n} satır.")
         konular = konulari_oku(session)
+        # Günlük taramanın yarım bıraktığı uzun taranmış belgeler.
+        if yarim_okuma.gerekli_mi(session):
+            with make_client() as client:
+                sayac = yarim_okuma.tamamla(session, client, kaynaklari_oku(session), konular, arsiv_klasoru(),
+                                            ilerle=lambda i, t, s: print(f"yarım okuma: {i}/{t} {s}", flush=True))
+            print("Yarım okunan belgeler:", sayac)
         if args.gerekirse and arama.filtre_guncel_mi(session, konular):
             print("Konu filtresi güncel.")
             return

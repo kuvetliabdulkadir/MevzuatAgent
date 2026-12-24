@@ -44,6 +44,9 @@ _SAYISAL = re.compile(r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?!\d)")
 AY_KISALTMALARI = {ay[:3]: no for ay, no in AYLAR.items()}
 # Yazıyla tarih kalıbı, "2 ekim 2026" ya da "2 eki. 2026". Önce tam adlar denenir, "mart" yerine "mar" yakalanmasın.
 _YAZIYLA = re.compile(r"(?<!\d)(\d{1,2})\s+(" + "|".join([*AYLAR, *AY_KISALTMALARI]) + r")\.?\s+(\d{4})(?!\d)")
+# Yılı yazılmamış tarih, "08 Ara" (Takasbank). Sadece metnin tamamı buysa, cümle içindeki "5 mart" tarih sayılmaz.
+_YILSIZ = re.compile(r"(\d{1,2})\s+(" + "|".join([*AYLAR, *AY_KISALTMALARI]) + r")\.?")
+YILSIZ_ILERI_GUN = 31  # bundan daha ileride kalan yılsız tarih geçen yılındır
 
 
 # Listeden okunan tek bir duyuru, başlık, adres, tarih.
@@ -55,9 +58,10 @@ class Oge:
 
 
 # Sitedeki tarih yazısını (ör. "Yayın tarihi: 2 Ekim 2026") gerçek bir tarihe çevirir. Okuyamazsa None.
-def tarih_oku(metin: str, bicim: str | None = None) -> date | None:
+def tarih_oku(metin: str, bicim: str | None = None, bugun: date | None = None) -> date | None:
     """Tarih düğümünün metnini tarihe çevirir. Önce verilen biçim tam eşleşme olarak denenir, sonra metnin içinde
-    "02.10.2026", "2.10.2026", "02-10-2026" ya da "2 Ekim 2026" gibi biçimler aranır. Bulunamazsa None döner."""
+    "02.10.2026", "2.10.2026", "02-10-2026" ya da "2 Ekim 2026" gibi biçimler aranır. Yılsız "08 Ara" en son geçen
+    8 Aralık sayılır (bugun verilmezse sistem tarihi). Bulunamazsa None döner."""
     # Fazla boşlukları ve satır sonlarını tek boşluğa indir.
     metin = " ".join(metin.split())
     # Ayarda özel bir tarih biçimi verilmişse (ör. "%d.%m.%Y") önce onu dene.
@@ -74,6 +78,17 @@ def tarih_oku(metin: str, bicim: str | None = None) -> date | None:
         # Yoksa yazıyla tarihi ara (önce Türkçe küçük harfe çevirip).
         if m := _YAZIYLA.search(tr_kucuk(metin)):
             return date(int(m[3]), AYLAR.get(m[2]) or AY_KISALTMALARI[m[2]], int(m[1]))
+        if m := _YILSIZ.fullmatch(tr_kucuk(metin)):
+            bugun = bugun or date.today()
+            ay, gun = AYLAR.get(m[2]) or AY_KISALTMALARI[m[2]], int(m[1])
+            # 29 Şubat sadece artık yılda vardır, takvimde olan en yakın yıl alınır.
+            for yil in range(bugun.year + 1, bugun.year - 4, -1):
+                try:
+                    aday = date(yil, ay, gun)
+                except ValueError:
+                    continue
+                if aday <= bugun + timedelta(days=YILSIZ_ILERI_GUN):
+                    return aday
     # Kalıba uyuyor ama 31 Şubat gibi takvimde olmayan bir günse tarih yok say.
     except ValueError:  # 31.02.2026 gibi
         return None
@@ -104,7 +119,7 @@ def _link(baslik_dugumu, kutu) -> str | None:
 
 # Liste sayfasının HTML'inden bütün duyuruları (başlık, tam adres, tarih) çıkarır.
 def parse_liste(html: str, taban_url: str, oge: str, baslik: str, tarih: str,
-                tarih_bicimi: str | None = None) -> list[Oge]:
+                tarih_bicimi: str | None = None, bugun: date | None = None) -> list[Oge]:
     # Bulunan duyurular ve daha önce gördüğümüz adresler (aynısı iki kez eklenmesin).
     sonuc = []
     gorulen = set()
@@ -121,7 +136,7 @@ def parse_liste(html: str, taban_url: str, oge: str, baslik: str, tarih: str,
         # Yarım linki tam adrese çevir.
         url = urljoin(taban_url, href)
         # Tarih yazısını gerçek tarihe çevir.
-        gun = tarih_oku(tarih_dugumu.text(), tarih_bicimi)
+        gun = tarih_oku(tarih_dugumu.text(), tarih_bicimi, bugun)
         # Aynı duyuru zaten eklendiyse ya da tarih okunamadıysa atla.
         if url in gorulen or gun is None:
             continue  # iç içe kutular aynı duyuruyu iki kez verebilir, tarihsiz kutu duyuru değildir
@@ -214,7 +229,7 @@ class ListeKaynagi:
     ) -> Iterator[TaramaAdimi]:
         # Liste sayfasını indir ve içinden duyuruları çıkar.
         ogeler = parse_liste(self._liste_html(client), self.liste_url, self.oge_secici, self.baslik_secici,
-                             self.tarih_secici, self.tarih_bicimi)
+                             self.tarih_secici, self.tarih_bicimi, bugun)
         # Hiç duyuru bulunamadıysa.
         if not ogeler:
             # Sessizce "yeni duyuru yok" demek yerine hata, seçiciler büyük ihtimalle bozuldu. Checkpoint

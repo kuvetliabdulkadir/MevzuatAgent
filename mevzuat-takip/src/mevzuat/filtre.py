@@ -169,8 +169,8 @@ def eslesmeler(metin: str, konular: list[Konu]) -> dict[str, list[str]]:
 
 # Eşleşen konulardan iş kollarını çıkarır, tekrarsız ve alfabetik sırayla.
 def is_kollari(eslesen: dict[str, list[str]], konular: list[Konu]) -> list[str]:
-    """Eşleşen konuların iş kolları (tekil, sıralı)."""
+    """Eşleşen konuların iş kolları (tekil, sıralı). Sonradan kapatılmış ya da adı değişmiş konu atlanır."""
     # Her konunun iş kolları.
     konu_is_kollari = {k.ad: k.is_kollari for k in konular}
     # Küme ({}) tekrarları otomatik atar, sorted alfabetik dizer.
-    return sorted({ik for ad in eslesen for ik in konu_is_kollari[ad]})
+    return sorted({ik for ad in eslesen for ik in konu_is_kollari.get(ad, ())})
